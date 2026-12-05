@@ -7,8 +7,8 @@ type Point=NonNullable<BookingInput['pickupPoint']>;
 type SavedPoint={latitude:number;longitude:number;source:'SAVED';accuracy?:number;timestamp?:number};
 const diagnosticsEnabled=import.meta.env.DEV||import.meta.env.VITE_ENABLE_GPS_DIAGNOSTICS==='true';
 const GpsDiagnostics=lazy(()=>import('./gps-diagnostics').then(module=>({default:module.GpsDiagnostics})));
-type Props={field:'pickup'|'destination';onPending:(pending:boolean)=>void;address:string;point:Point|null;setAddress:(text:string)=>void;setPoint:(point:Point|null)=>void;savedPoint?:SavedPoint|null;discardSaved?:()=>void;draftRestored?:boolean;clearLocationDraft?:()=>void};
-export function BookingLocation({field,address,point,setAddress,setPoint,onPending,savedPoint=null,discardSaved=()=>{},draftRestored=false,clearLocationDraft}:Props){
+type Props={field:'pickup'|'destination';onPending:(pending:boolean)=>void;address:string;point:Point|null;setAddress:(text:string)=>void;setPoint:(point:Point|null)=>void;savedPoint?:SavedPoint|null;discardSaved?:()=>void;draftRestored?:boolean;clearLocationDraft?:()=>void;compact?:boolean};
+export function BookingLocation({field,address,point,setAddress,setPoint,onPending,savedPoint=null,discardSaved=()=>{},draftRestored=false,clearLocationDraft,compact=false}:Props){
   const hi=usePublicLocale().language==='hi', pickup=field==='pickup';
   const name=hi?(pickup?'पिकअप':'गंतव्य'):field;
   const [proposal,setProposal]=useState<Omit<Point,'confirmed'>|null>(null);
@@ -59,9 +59,11 @@ export function BookingLocation({field,address,point,setAddress,setPoint,onPendi
         }else{setPoint(null);setDevice(null);setProposal(null);setOpen(false);}
       }}/>
     </label>
-    <button type="button" className="button secondary" disabled={gps.locating} onClick={gps.locate}>{hi?(pickup?'मेरी लोकेशन लें':'गंतव्य के लिए मेरी लोकेशन लें'):(pickup?'Use my location':'Use my location for destination')}</button>
-    <button type="button" className="button secondary" disabled={gps.locating} onClick={()=>{if(selected||device||searchCenter){gps.cancel();setOpen(true)}else gps.locate()}}>{hi?name+' नक्शे पर चुनें':'Choose '+field+' on map'}</button>
-    <button type="button" className="button secondary" disabled={searching||address.trim().length<3} onClick={()=>void searchPlace()}>{searching?(hi?'जगह खोज रहे हैं…':'Searching…'):(hi?'लिखी जगह नक्शे पर खोजें':'Find typed place on map')}</button>
+    <div className="booking-location-actions">
+      {(!compact||pickup)&&<button type="button" className="button secondary" disabled={gps.locating} onClick={gps.locate}>{hi?(pickup?'मेरी लोकेशन लें':'गंतव्य के लिए मेरी लोकेशन लें'):(pickup?'Use my location':'Use my location for destination')}</button>}
+      <button type="button" className="button secondary" disabled={gps.locating} onClick={()=>{if(selected||device||searchCenter){gps.cancel();setOpen(true)}else if(address.trim().length>=3)void searchPlace();else if(pickup)gps.locate();else setSearchMessage(hi?'पहले गंतव्य गाँव या पहचान की जगह लिखें।':'Enter the destination village or landmark first.')}}>{compact?(hi?'नक्शे पर चुनें':'Choose on map'):(hi?name+' नक्शे पर चुनें':'Choose '+field+' on map')}</button>
+      {address.trim().length>=3&&<button type="button" className="button secondary" disabled={searching} onClick={()=>void searchPlace()}>{searching?(hi?'जगह खोज रहे हैं…':'Searching…'):(hi?'लिखी जगह खोजें':'Find typed place')}</button>}
+    </div>
     {searchMessage&&<p role="status">{searchMessage} <small>© OpenStreetMap contributors</small></p>}
     {gps.message&&<p role="status">{gps.message}</p>}
     {gps.addressMessage&&<p role="status">{gps.addressMessage}</p>}
