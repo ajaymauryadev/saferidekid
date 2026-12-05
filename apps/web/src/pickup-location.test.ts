@@ -1,20 +1,81 @@
-import {describe,expect,it} from 'vitest';
-import {classifyPickup} from './pickup-location';
-import {ConfirmedBookingPointSchema} from '@saferide/shared';
-const fix=(accuracy:number,timestamp=Date.now())=>({coords:{latitude:26.87150,longitude:80.89970,accuracy},timestamp} as GeolocationPosition);
-describe('booking location confidence',()=>{
-  it('separates precise, rural approximate and city-scale observations',()=>{
-    expect(classifyPickup(fix(20))).toBe('usable');
-    expect(classifyPickup(fix(450))).toBe('coarse');
-    expect(classifyPickup(fix(200000))).toBe('very-coarse');
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {BookingInputSchema,ConfirmedBookingPointSchema,UrgentLocationSchema} from '@saferide/shared';
+import {bookingDraftKey,readBookingDraft} from './booking-draft';
+import {classifyPickup,startPickupAcquisition,type AcquisitionResult} from './pickup-location';
+
+const now=Date.parse('2026-12-05T12:00:00Z');
+const fix=(accuracy:number,latitude=26.8715,timestamp=Date.now())=>({coords:{latitude,longitude:80.8997,accuracy},timestamp} as GeolocationPosition);
+function fakeGeo(){
+  let success:(position:GeolocationPosition)=>void=()=>{},failure:(error:GeolocationPositionError)=>void=()=>{};
+  const clearWatch=vi.fn();
+  const geolocation={watchPosition:vi.fn((ok,err)=>{success=ok;failure=err;return 7;}),clearWatch} as unknown as Geolocation;
+  return {geolocation,clearWatch,emit:(position:GeolocationPosition)=>success(position),fail:(code:number)=>failure({code,message:'test'} as GeolocationPositionError)};
+}
+beforeEach(()=>{vi.useFakeTimers();vi.setSystemTime(now);});
+afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
+
+describe('bounded pickup acquisition',()=>{
+  it('classifies configurable accuracy bands and rejects invalid or stale positions',()=>{
+    expect([50,51,100,101,1000,1001].map(n=>classifyPickup(fix(n)))).toEqual(['preferred','usable','usable','approximate','approximate','unsuitable']);
+    expect(classifyPickup(fix(20,91))).toBe('invalid');
+    expect(classifyPickup(fix(20,26,now-16000))).toBe('invalid');
+    expect(classifyPickup(fix(20,26,now+5000))).toBe('invalid');
   });
-  it('rejects stale, future and missing observation times',()=>{
-    for(const timestamp of [Date.now()-31000,Date.now()+60000,NaN])expect(classifyPickup(fix(20,timestamp))).toBe('invalid');
+  it('keeps a better second observation and finishes early at preferred accuracy',()=>{
+    const geo=fakeGeo(),results:AcquisitionResult[]=[];
+    startPickupAcquisition(result=>results.push(result),{geolocation:geo.geolocation,secureContext:true});
+    geo.emit(fix(450,27));geo.emit(fix(80,28));expect(results).toEqual([]);
+    geo.emit(fix(40,29));expect(results).toEqual([{kind:'fix',fix:{latitude:29,longitude:80.8997,accuracy:40,timestamp:now},quality:'preferred'}]);
+    expect(geo.clearWatch).toHaveBeenCalledWith(7);
+    geo.emit(fix(10,30));expect(results).toHaveLength(1);
   });
-  it('requires provenance and confirmation and allows a manual pin without GPS accuracy',()=>{
-    const pin={latitude:27,longitude:81};
-    expect(ConfirmedBookingPointSchema.safeParse(pin).success).toBe(false);
-    expect(ConfirmedBookingPointSchema.safeParse({...pin,source:'MAP',confirmed:true}).success).toBe(true);
-    expect(ConfirmedBookingPointSchema.safeParse({...pin,source:'GPS',confirmed:true}).success).toBe(false);
+  it('chooses the best still-fresh observation at deadline and discards an older precise one',()=>{
+    const geo=fakeGeo(),results:AcquisitionResult[]=[];
+    startPickupAcquisition(result=>results.push(result),{geolocation:geo.geolocation,secureContext:true});
+    geo.emit(fix(80,27));vi.advanceTimersByTime(20000);geo.emit(fix(300,28));vi.advanceTimersByTime(8000);
+    expect(results).toEqual([{kind:'fix',fix:{latitude:28,longitude:80.8997,accuracy:300,timestamp:now+20000},quality:'approximate'}]);
+  });
+  it('does not reuse coordinates between successive sessions or after cancellation',()=>{
+    const a=fakeGeo(),b=fakeGeo(),results:AcquisitionResult[]=[];
+    const cancel=startPickupAcquisition(result=>results.push(result),{geolocation:a.geolocation,secureContext:true});
+    a.emit(fix(70,27));cancel();a.emit(fix(30,28));
+    startPickupAcquisition(result=>results.push(result),{geolocation:b.geolocation,secureContext:true});
+    b.emit(fix(35,29));expect(results).toEqual([{kind:'fix',fix:{latitude:29,longitude:80.8997,accuracy:35,timestamp:now},quality:'preferred'}]);
+  });
+  it('separates denied, timeout, unavailable, unsuitable, insecure and unsupported outcomes',async()=>{
+    const results:AcquisitionResult[]=[];
+    const denied=fakeGeo();startPickupAcquisition(r=>results.push(r),{geolocation:denied.geolocation,secureContext:true});denied.fail(1);
+    const timeout=fakeGeo();startPickupAcquisition(r=>results.push(r),{geolocation:timeout.geolocation,secureContext:true});timeout.fail(3);vi.advanceTimersByTime(28000);
+    const unavailable=fakeGeo();startPickupAcquisition(r=>results.push(r),{geolocation:unavailable.geolocation,secureContext:true});unavailable.fail(2);vi.advanceTimersByTime(28000);
+    const coarse=fakeGeo();startPickupAcquisition(r=>results.push(r),{geolocation:coarse.geolocation,secureContext:true});coarse.emit(fix(1500));vi.advanceTimersByTime(28000);
+    startPickupAcquisition(r=>results.push(r),{secureContext:false});
+    startPickupAcquisition(r=>results.push(r),{geolocation:{} as Geolocation,secureContext:true});
+    await vi.runAllTicks();
+    expect(results.map(r=>r.kind==='error'?r.reason:'fix')).toEqual(['denied','timeout','unavailable','unsuitable','insecure','unsupported']);
+  });
+});
+
+describe('draft and server point contract',()=>{
+  it('restores points only as saved candidates, never confirmed current GPS',()=>{
+    const storage={getItem:vi.fn(()=>JSON.stringify({pickup:'Village landmark',pickupPoint:{latitude:27,longitude:81,source:'GPS',confirmed:true,accuracy:20,timestamp:now-86400_000}}))};
+    vi.stubGlobal('sessionStorage',storage);
+    const draft=readBookingDraft();
+    expect(draft.pickupPoint).toBeNull();
+    expect(draft.savedPickupPoint).toMatchObject({source:'SAVED',latitude:27,longitude:81});
+    expect(ConfirmedBookingPointSchema.safeParse({...draft.savedPickupPoint,confirmed:true}).success).toBe(true);
+    expect(storage.getItem).toHaveBeenCalledWith(bookingDraftKey);
+  });
+  it('rejects stale, unconfirmed and too-coarse GPS while retaining manual and reconfirmed saved points',()=>{
+    const base={latitude:27,longitude:81,source:'GPS',accuracy:100,timestamp:now,confirmed:true};
+    expect(ConfirmedBookingPointSchema.safeParse(base).success).toBe(true);
+    expect(ConfirmedBookingPointSchema.safeParse({...base,accuracy:1001}).success).toBe(false);
+    expect(ConfirmedBookingPointSchema.safeParse({...base,timestamp:now-6*60_000}).success).toBe(false);
+    expect(ConfirmedBookingPointSchema.safeParse({...base,confirmed:false}).success).toBe(false);
+    expect(ConfirmedBookingPointSchema.safeParse({latitude:27,longitude:81,source:'MAP',confirmed:true}).success).toBe(true);
+    expect(ConfirmedBookingPointSchema.safeParse({latitude:27,longitude:81,source:'MAP',confirmed:true,accuracy:20}).success).toBe(false);
+    expect(ConfirmedBookingPointSchema.safeParse({latitude:27,longitude:81,source:'SAVED',confirmed:true}).success).toBe(true);
+    expect(UrgentLocationSchema.safeParse({...base,accuracy:1001}).success).toBe(false);
+    expect(UrgentLocationSchema.safeParse({latitude:27,longitude:81,source:'MAP',confirmed:true}).success).toBe(true);
+    expect(BookingInputSchema.shape.pickupPoint.safeParse({...base,confirmed:false}).success).toBe(false);
   });
 });

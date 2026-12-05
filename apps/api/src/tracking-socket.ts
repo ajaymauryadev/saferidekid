@@ -26,18 +26,24 @@ export function attachTrackingSocket(server:HttpServer,webOrigin:string){
     socket.on('tracking:join',async(raw:unknown,reply:unknown)=>{
       if(typeof reply!=='function')return;
       const value=raw as Partial<Selection>|null;
+      const joinVersion=(socket.data.joinVersion??0)+1;
+      socket.data.joinVersion=joinVersion;
+      socket.data.selection=undefined;
       try{
+        for(const joined of socket.rooms)if(joined.startsWith('trip:'))await socket.leave(joined);
         if(!value||(value.kind!=='run'&&value.kind!=='booking')||typeof value.tripId!=='string'||!mongoose.isValidObjectId(value.tripId)||
           value.childId!==undefined&&(typeof value.childId!=='string'||!mongoose.isValidObjectId(value.childId)))return reply({ok:false});
         const selection:Selection={kind:value.kind,tripId:value.tripId,childId:value.childId};
         const user=await signedIn(socket.handshake.headers.cookie);
         const point=user&&await locationForUser(selection.kind,selection.tripId,user,selection.childId);
+        if(joinVersion!==socket.data.joinVersion)return;
         if(!point||!socket.connected)return reply({ok:false});
-        for(const joined of socket.rooms)if(joined.startsWith('trip:'))await socket.leave(joined);
         socket.data.selection=selection;
+        socket.data.lastTrackingRevision=point.revision;
         await socket.join(room(selection));
-        reply({ok:true,point});
-      }catch{reply({ok:false});}
+        if(joinVersion!==socket.data.joinVersion){await socket.leave(room(selection));return;}
+        if(socket.connected)reply({ok:true,point});
+      }catch{if(joinVersion===socket.data.joinVersion)reply({ok:false});}
     });
   });
   const off=onTrackingChange((kind,tripId)=>{
@@ -51,6 +57,8 @@ export function attachTrackingSocket(server:HttpServer,webOrigin:string){
         const point=user&&await locationForUser(kind,tripId,user,selection.childId);
         if(socket.data.selection!==selection||!socket.rooms.has(target))return;
         if(!point){await socket.leave(target);socket.emit('tracking:revoked');return;}
+        if(point.revision<(socket.data.lastTrackingRevision??0))return;
+        socket.data.lastTrackingRevision=point.revision;
         socket.emit('tracking:update',point);
       })().catch(()=>socket.disconnect(true));
     }

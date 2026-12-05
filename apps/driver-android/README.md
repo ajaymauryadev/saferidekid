@@ -1,0 +1,17 @@
+# SafeRide native driver GPS
+
+This small Kotlin app uses the existing SafeRide login, assigned-duty list and tracking lease endpoints. School runs must already be active and private bookings must already be in progress. The **Open existing driver duty portal** button leaves run start, boarding, drop-off and booking progress in the existing web workflow.
+
+Build with a deployed HTTPS API and its exact configured `WEB_ORIGIN`:
+
+```powershell
+gradle :app:assembleDebug -PsaferideApiBaseUrl=https://api.example.com/api -PsaferideWebOrigin=https://www.example.com
+```
+
+The default `example.invalid` values intentionally prevent login. Do not embed accounts or coordinates in the build. HTTPS is required and redirects are rejected. The app reuses the server's cookie session and CSRF token with the exact configured web Origin header; browser origin and CSRF rules are unchanged. It encrypts the session cookie, CSRF token and any pending stop receipt with an Android Keystore AES-GCM key. Passwords, GPS observations and permanent API tokens are never persisted. The server still checks session expiry/revocation, driver ability, business and assigned active duty on every request.
+
+The driver selects an active duty, grants while-in-use location permission, confirms that device location is enabled and taps **Start Sharing**. The server acknowledges sharing before the visible activity starts the foreground location service. Fused location uses high accuracy with precise permission and balanced power with approximate permission. Sampling defaults to 5 seconds and upload to 15 seconds; both can be changed before starting. The server's 15-second upload minimum is respected. The notification stays visible and has a Stop action. The app asks for notification permission on Android 13+ before starting so this control remains visible. It does not request background location or start on boot.
+
+The service revalidates the server session, tracking session and active assignment, then sends a separate heartbeat. A successful heartbeat renews the 40-second local lease; point uploads do not. A single latest observation is held in memory, retains its request ID across retries and is discarded at 60 seconds of age. Retry delays are capped at eight seconds, and the local lease bounds all network-loss collection. Stop immediately removes location updates and clears that observation. A pending stop receipt is encrypted and retried up to three times; a later authenticated app opening may retry it within 60 seconds. If the server cannot be reached, its 45-second lease expires. On process recreation, the app revalidates credentials and attempts to close any orphaned publisher for the same session. It never restarts GPS without a new Start Sharing action. Force-stop or OS termination halts the process; the server reports lost signal/expiry after its lease window, subject to viewer polling. No position is fabricated or stored as an offline backlog.
+
+Before using for live driving, verify on a consenting physical phone: precise and approximate permission, notification visibility and Stop, screen lock, app switching, airplane mode and reconnect, duty completion, logout, location-off, permission revocation, process recreation, battery restrictions, and two-phone freshness. The JVM policy tests and backend tests do not establish screen-lock reliability or actual Android Keystore behavior on a device.

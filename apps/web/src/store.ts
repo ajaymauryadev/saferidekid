@@ -8,14 +8,18 @@ import {UrgentRequestViewSchema,type UrgentRequestView,type UrgentRequestInput} 
 import {PaymentViewSchema,type PaymentView,PaymentInputSchema} from '@saferide/shared';
 import {OwnerOverviewSchema,OwnerCustomerPageSchema,type OwnerOverview,type OwnerCustomer} from '@saferide/shared';
 import {StudentHomeSchema,StudentAccessViewSchema,type StudentHome,type StudentAccessView} from '@saferide/shared';
+import {hideTracking,mergeTracking,trackingKey,trackingTransport,type TrackingSelection} from './tracking-cache';
 
-const authSlice = createSlice({ name: 'auth', initialState: { csrfToken: '' }, reducers: { setCsrfToken: (state, action: PayloadAction<string>) => { state.csrfToken = action.payload; }, clearAuth: (state) => { state.csrfToken = ''; } } });
-export const { setCsrfToken, clearAuth } = authSlice.actions;
+const authSlice = createSlice({ name: 'auth', initialState: { csrfToken: '',principal:'',generation:0 }, reducers: { setAuthenticated: (state, action: PayloadAction<{csrfToken:string;principal:string}>) => { if(state.principal&&state.principal!==action.payload.principal)state.generation++;state.csrfToken=action.payload.csrfToken;state.principal=action.payload.principal; }, clearAuth: (state) => { state.csrfToken = '';state.principal='';state.generation++; } } });
+export const { setAuthenticated, clearAuth } = authSlice.actions;
+const socketSlice=createSlice({name:'trackingSocket',initialState:{} as Record<string,boolean>,reducers:{setTrackingJoin:(state,action:PayloadAction<{key:string;joined:boolean}>)=>{state[action.payload.key]=action.payload.joined;},clearTrackingJoins:()=>({} as Record<string,boolean>)} });
+export const {setTrackingJoin,clearTrackingJoins}=socketSlice.actions;
 const rawBaseQuery = fetchBaseQuery({ baseUrl: '/api', credentials: 'same-origin', prepareHeaders: (headers, { getState }) => { const token = (getState() as RootState).auth.csrfToken; if (token) headers.set('x-csrf-token', token); return headers; } });
 const wait = (ms:number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 export const api = createApi({ reducerPath: 'api', baseQuery: async (args:string|FetchArgs, context, extra) => {
   const method = typeof args === 'string' ? 'GET' : (args.method ?? 'GET').toUpperCase();
   const csrfAtStart = (context.getState() as RootState).auth.csrfToken;
+  const generationAtStart=(context.getState() as RootState).auth.generation;
   const request = method === 'GET' ? { ...(typeof args === 'string' ? { url: args } : args), timeout: (typeof args === 'string' ? undefined : args.timeout) ?? 10000 } : args;
   let result = await rawBaseQuery(request, context, extra);
   // Only reads are retried. A lost mutation response may already represent a committed safety or money event.
@@ -23,8 +27,10 @@ export const api = createApi({ reducerPath: 'api', baseQuery: async (args:string
     await wait(300 * 2 ** attempt);
     result = await rawBaseQuery(request, context, extra);
   }
+  if(method==='GET'&&generationAtStart!==(context.getState() as RootState).auth.generation)return {error:{status:'CUSTOM_ERROR' as const,error:'Account changed during request'}};
   if (result.error?.status === 401 && csrfAtStart && (context.getState() as RootState).auth.csrfToken === csrfAtStart) {
     context.dispatch(clearAuth());
+    context.dispatch(clearTrackingJoins());
     queueMicrotask(() => context.dispatch(api.util.resetApiState()));
   }
   return result;
@@ -91,10 +97,10 @@ export const publicApi = api.injectEndpoints({ endpoints: (builder) => ({
 }) });
 type AuthResponse = z.infer<typeof AuthResponseSchema>;
 export const authApi = api.injectEndpoints({ endpoints: builder => ({
-  me: builder.query<AuthResponse, void>({ query: () => ({ url: '/auth/me', timeout: 15000 }), transformResponse: (value: unknown) => AuthResponseSchema.parse(value), providesTags: ['Session'], async onQueryStarted(_arg, { dispatch, queryFulfilled }) { try { const { data } = await queryFulfilled; dispatch(setCsrfToken(data.csrfToken)); } catch { /* The base query handles confirmed session expiry. */ } } }),
+  me: builder.query<AuthResponse, void>({ query: () => ({ url: '/auth/me', timeout: 15000 }), transformResponse: (value: unknown) => AuthResponseSchema.parse(value), providesTags: ['Session'], async onQueryStarted(_arg, { dispatch, queryFulfilled,getState }) { try { const { data } = await queryFulfilled;const principal=`${data.user.businessId}:${data.user.id}:${data.user.role}`;const previous=(getState() as RootState).auth.principal;if(previous&&previous!==principal){dispatch(clearTrackingJoins());dispatch(api.util.resetApiState());}dispatch(setAuthenticated({csrfToken:data.csrfToken,principal})); } catch { /* The base query handles confirmed session expiry. */ } } }),
   login: builder.mutation<AuthResponse, LoginInput>({ query: body => ({ url: '/auth/login', method: 'POST', body }), transformResponse: (value: unknown) => AuthResponseSchema.parse(value) }),
   signup: builder.mutation<AuthResponse, SignupInput>({ query: body => ({ url: '/auth/signup', method: 'POST', body, timeout: 20000 }), transformResponse: (value: unknown) => AuthResponseSchema.parse(value) }),
-  logout: builder.mutation<void, void>({ query: () => ({ url: '/auth/logout', method: 'POST' }), async onQueryStarted(_arg, { dispatch, queryFulfilled }) { try { await queryFulfilled; try{sessionStorage.removeItem('saferide-public-booking-draft');}catch{/* Storage is optional. */} dispatch(clearAuth()); dispatch(api.util.resetApiState()); } catch { /* Keep session state until a confirmed logout. */ } } }),
+  logout: builder.mutation<void, void>({ query: () => ({ url: '/auth/logout', method: 'POST' }), async onQueryStarted(_arg, { dispatch, queryFulfilled }) { try { await queryFulfilled; try{sessionStorage.removeItem('saferide-public-booking-draft');}catch{/* Storage is optional. */} dispatch(clearAuth());dispatch(clearTrackingJoins()); dispatch(api.util.resetApiState()); } catch { /* Keep session state until a confirmed logout. */ } } }),
   acceptInvite: builder.mutation<{ message: string }, { token: string; password: string;acceptTerms?:boolean;acceptPrivacy?:boolean }>({ query: body => ({ url: '/auth/accept-invite', method: 'POST', body }) }),
   resetPassword: builder.mutation<{ message: string }, { token: string; password: string }>({ query: body => ({ url: '/auth/reset-password', method: 'POST', body }) }),
   inviteDriver: builder.mutation<{ id: string; activationToken: string; note: string }, { name: string; mobile: string; email?: string }>({ query: body => ({ url: '/owner/users/invite-driver', method: 'POST', body }), invalidatesTags: ['Owner'] }),
@@ -118,34 +124,49 @@ export const ownerControlApi=api.injectEndpoints({endpoints:b=>({
 })});
 export const customerApi = api.injectEndpoints({ endpoints: builder => ({
   dashboard: builder.query<CustomerDashboard, void>({ query: () => '/customer/dashboard', transformResponse: (value: unknown) => CustomerDashboardSchema.parse(value), providesTags: ['Customer'] }),
-  location: builder.query<LocationState,{kind:'run'|'booking';tripId:string;childId?:string}>({ query: ({kind,tripId,childId}) => `/tracking/${kind}/${tripId}${childId?`?childId=${childId}`:''}`,transformResponse:(value:unknown)=>LocationStateSchema.parse(value),keepUnusedDataFor:0,
-    async onCacheEntryAdded(selection,{cacheDataLoaded,cacheEntryRemoved,updateCachedData,dispatch}) {
+  location: builder.query<LocationState,TrackingSelection>({ query: ({kind,tripId,childId}) => `/tracking/${kind}/${tripId}${childId?`?childId=${childId}`:''}`,transformResponse:(value:unknown)=>LocationStateSchema.parse(value),merge:(current,incoming)=>{const chosen=mergeTracking(current,incoming);if(chosen!==current)Object.assign(current,chosen);},keepUnusedDataFor:0,
+    async onCacheEntryAdded(selection,{cacheDataLoaded,cacheEntryRemoved,updateCachedData,dispatch,getState}) {
       let socket: import('socket.io-client').Socket | undefined;
-      let removed=false;
-      void cacheEntryRemoved.then(()=>{removed=true;socket?.disconnect();});
+      let removed=false,joined=false,concealed=false,joinTimer:number|undefined,retryTimer:number|undefined;
+      const key=trackingKey(selection),generation=(getState() as RootState).auth.generation;
+      const valid=()=>!removed&&generation===(getState() as RootState).auth.generation;
+      const health=(value:boolean)=>{joined=value;if(valid())dispatch(setTrackingJoin({key,joined:value}));};
+      const conceal=()=>{if(!valid())return;health(false);concealed=true;updateCachedData(current=>{Object.assign(current,hideTracking(current));});};
+      void cacheEntryRemoved.then(()=>{removed=true;if(joinTimer)window.clearTimeout(joinTimer);if(retryTimer)window.clearTimeout(retryTimer);socket?.disconnect();if(generation===(getState() as RootState).auth.generation)dispatch(setTrackingJoin({key,joined:false}));});
       try {
         await cacheDataLoaded;
         const {io}=await import('socket.io-client');
-        if(removed)return;
-        const proxied = import.meta.env.MODE === 'vercel';
+        if(!valid())return;
         socket=io({
-          path:proxied?'/api/live':'/socket.io',
-          addTrailingSlash:!proxied,
-          transports:[proxied?'polling':'websocket'],
-          withCredentials:true
+          ...trackingTransport(import.meta.env.MODE),
+          withCredentials:true,
+          autoConnect:!document.hidden
         });
         const accept=(raw:unknown)=>{
           const result=LocationStateSchema.safeParse(raw);
-          if(result.success&&result.data.kind===selection.kind&&result.data.tripId===selection.tripId)updateCachedData(()=>result.data);
+          if(valid()&&joined&&result.success&&result.data.kind===selection.kind&&result.data.tripId===selection.tripId)updateCachedData(current=>{const chosen=mergeTracking(current,result.data);if(chosen!==current)Object.assign(current,chosen);});
         };
-        socket.on('connect',()=>socket?.emit('tracking:join',selection,(reply:{ok:boolean;point?:unknown})=>{if(reply.ok)accept(reply.point);else dispatch(customerApi.util.invalidateTags(['Location']));}));
+        socket.on('connect',()=>{health(false);if(joinTimer)window.clearTimeout(joinTimer);joinTimer=window.setTimeout(()=>{health(false);socket?.disconnect();retryTimer=window.setTimeout(()=>{if(valid()&&!document.hidden)socket?.connect();},20_000);},8000);socket?.emit('tracking:join',selection,(reply:{ok:boolean;point?:unknown})=>{if(joinTimer)window.clearTimeout(joinTimer);if(!valid()||!socket?.connected)return;if(!reply.ok){conceal();socket.disconnect();retryTimer=window.setTimeout(()=>{if(valid()&&!document.hidden)socket?.connect();},30_000);dispatch(customerApi.util.invalidateTags(['Location']));return;}const verified=LocationStateSchema.safeParse(reply.point);if(!verified.success||verified.data.kind!==selection.kind||verified.data.tripId!==selection.tripId){health(false);socket.disconnect();retryTimer=window.setTimeout(()=>{if(valid()&&!document.hidden)socket?.connect();},20_000);return;}health(true);if(concealed){const point=verified;if(point.success&&point.data.kind===selection.kind&&point.data.tripId===selection.tripId){updateCachedData(current=>{Object.assign(current,mergeTracking(current,point.data,true));});concealed=false;}}else accept(reply.point);});});
+        socket.on('disconnect',()=>health(false));
+        socket.on('connect_error',()=>health(false));
         socket.on('tracking:update',accept);
-        socket.on('tracking:revoked',()=>dispatch(customerApi.util.invalidateTags(['Location','Run','Customer','Student'])));
+        socket.on('tracking:revoked',()=>{if(!valid())return;conceal();socket?.disconnect();retryTimer=window.setTimeout(()=>{if(valid()&&!document.hidden)socket?.connect();},30_000);dispatch(customerApi.util.invalidateTags(['Location','Run','Customer','Student']));});
+        const visibility=()=>{if(document.hidden){health(false);if(retryTimer)window.clearTimeout(retryTimer);socket?.disconnect();}else if(valid())socket?.connect();};
+        document.addEventListener('visibilitychange',visibility);
+        await cacheEntryRemoved;
+        document.removeEventListener('visibilitychange',visibility);
       }catch{/* Cache removed before the first snapshot. */}
     },
     providesTags:['Location'] }),
   requestLeave: builder.mutation<{ id: string; status: string }, { childId: string; date: string; reason: string }>({ query: body => ({ url: '/leaves', method: 'POST', body }), invalidatesTags: ['Customer','Leave','Run'] })
 }) });
+function hideTripTracking(dispatch:typeof store.dispatch,getState:()=>unknown,kind:'run'|'booking',tripId:string){
+  for(const entry of api.util.selectInvalidatedBy(getState() as RootState,[{type:'Location'}])){
+    if(entry.endpointName!=='location')continue;
+    const selection=entry.originalArgs as TrackingSelection;
+    if(selection.kind===kind&&selection.tripId===tripId)dispatch(customerApi.util.updateQueryData('location',selection,current=>{Object.assign(current,hideTracking(current));}));
+  }
+}
 export const leavesApi=api.injectEndpoints({endpoints:builder=>({
   studentProfile:builder.query<{id:string;name:string;school:string},void>({query:()=>'/leaves/student-profile',providesTags:['Student']}),
   leaveDay:builder.query<{serviceDay:'SCHEDULED'|'HOLIDAY'|'ROUTE_CANCELLED'|'NO_ROUTE';routeName:string|null},{childId:string;date:string}>({query:({childId,date})=>`/leaves/day?childId=${childId}&date=${date}`,providesTags:['Route']}),
@@ -210,7 +231,7 @@ export const opsApi=api.injectEndpoints({endpoints:builder=>({
   createBlock:builder.mutation<{id:string},{type:'MAINTENANCE'|'DRIVER_UNAVAILABLE';vehicleId:string|null;driverId:string|null;startAt:string;endAt:string;reason:string}>({query:body=>({url:'/owner/ops/blocks',method:'POST',body}),invalidatesTags:['Calendar','Fleet']}),
   cancelBlock:builder.mutation<{active:boolean},{id:string;reason:string}>({query:({id,reason})=>({url:`/owner/ops/blocks/${id}/cancel`,method:'POST',body:{reason}}),invalidatesTags:['Calendar']}),
   calendar:builder.query<z.infer<typeof CalendarEntrySchema>[],{from:string;to:string}>({query:({from,to})=>`/owner/ops/calendar?from=${from}&to=${to}`,transformResponse:(v:unknown)=>CalendarEntrySchema.array().parse(v),providesTags:['Calendar']}),
-  driverToday:builder.query<{date:string;routes:{id:string;name:string;school:string;vehicleName:string;registration:string|null;morning:{start:string;end:string};return:{start:string;end:string};stops:{name:string;order:number}[]}[];bookings:{id:string;startAt:string;endAt:string}[];urgents:{id:string;startAt:string;endAt:string;pickup:string;destination:string;phone:string;location:{latitude:number;longitude:number;accuracy:number}|null}[];unavailable:{startAt:string;endAt:string}[]},void>({query:()=>'/driver/schedule/today',providesTags:['Driver','Route']})
+  driverToday:builder.query<{date:string;routes:{id:string;name:string;school:string;vehicleName:string;registration:string|null;morning:{start:string;end:string};return:{start:string;end:string};stops:{name:string;order:number}[]}[];bookings:{id:string;startAt:string;endAt:string}[];urgents:{id:string;startAt:string;endAt:string;pickup:string;destination:string;phone:string;location:{latitude:number;longitude:number;accuracy?:number;source?:'GPS'|'MAP';timestamp?:number}|null}[];unavailable:{startAt:string;endAt:string}[]},void>({query:()=>'/driver/schedule/today',providesTags:['Driver','Route']})
 })});
 export const runsApi=api.injectEndpoints({endpoints:builder=>({
   runs:builder.query<SchoolRunView[],void>({query:()=>'/runs',transformResponse:(v:unknown)=>SchoolRunSchema.array().parse(v),providesTags:result=>[{type:'Run',id:'LIST'},...(result?.map(item=>({type:'Run' as const,id:item.id}))??[])]}),
@@ -218,26 +239,30 @@ export const runsApi=api.injectEndpoints({endpoints:builder=>({
   startRun:builder.mutation<SchoolRunView,{routeId:string;date:string;session:'morning'|'afternoon'}>({query:body=>({url:'/runs',method:'POST',body}),invalidatesTags:['Run','Customer','Owner','Driver','Notification']}),
   runEvent:builder.mutation<SchoolRunView,{runId:string;childId:string;action:string;reason:string;idempotencyKey:string}>({query:({runId,...body})=>({url:`/runs/${runId}/events`,method:'POST',body}),invalidatesTags:['Run','Customer','Owner','Notification']}),
   correctRunEvent:builder.mutation<SchoolRunView,{runId:string;eventId:string;correctedAction:string;reason:string;idempotencyKey:string}>({query:({runId,...body})=>({url:`/runs/${runId}/corrections`,method:'POST',body}),invalidatesTags:['Run','Customer','Owner','Notification']})
-  ,completeRun:builder.mutation<SchoolRunView,string>({query:id=>({url:`/runs/${id}/complete`,method:'POST'}),invalidatesTags:['Run','Customer','Owner','Driver','Location','Notification']})
+  ,completeRun:builder.mutation<SchoolRunView,string>({query:id=>({url:`/runs/${id}/complete`,method:'POST'}),async onQueryStarted(id,{dispatch,getState,queryFulfilled}){try{await queryFulfilled;hideTripTracking(dispatch,getState,'run',id);}catch{/* Keep server truth. */}},invalidatesTags:['Run','Customer','Owner','Driver','Location','Notification']})
 })});
 export const trackingApi=api.injectEndpoints({endpoints:builder=>({
   active:builder.query<(LocationState&{label:string;driverName:string|null;driverPhone:string|null})[],void>({query:()=>'/tracking/active',providesTags:['Location']}),
-  sharing:builder.mutation<LocationState,{kind:'run'|'booking';tripId:string;enabled:boolean}>({query:body=>({url:'/tracking/sharing',method:'POST',body}),invalidatesTags:['Location']}),
-  point:builder.mutation<LocationState,{kind:'run'|'booking';tripId:string;heading?:number|null;speed?:number|null;latitude:number;longitude:number;accuracy:number;observedAt:string}>({query:body=>({url:'/tracking/point',method:'POST',body}),invalidatesTags:['Location']})
+  status:builder.query<LocationState,{kind:'run'|'booking';tripId:string}>({query:({kind,tripId})=>`/tracking/status/${kind}/${tripId}`,transformResponse:(value:unknown)=>LocationStateSchema.parse(value),merge:(current,incoming)=>{const chosen=mergeTracking(current,incoming);if(chosen!==current)Object.assign(current,chosen);},keepUnusedDataFor:0,providesTags:['Location']}),
+  sharing:builder.mutation<LocationState,{kind:'run'|'booking';tripId:string;enabled:true;idempotencyKey:string}|{kind:'run'|'booking';tripId:string;enabled:false;sessionId:string}>({query:body=>({url:'/tracking/sharing',method:'POST',body}),invalidatesTags:['Location']}),
+  heartbeat:builder.mutation<LocationState,{kind:'run'|'booking';tripId:string;sessionId:string}>({query:body=>({url:'/tracking/heartbeat',method:'POST',body})}),
+  point:builder.mutation<LocationState,{kind:'run'|'booking';tripId:string;sessionId:string;requestId:string;heading?:number|null;speed?:number|null;latitude:number;longitude:number;accuracy:number;observedAt:string}>({query:body=>({url:'/tracking/point',method:'POST',body})})
 })});
 export type DriverTrip={id:string;service:string;status:string;stage:string|null;startAt:string|null;actualStartedAt:string|null;actualEndedAt:string|null;pickup:string;destination:string;stops:string[];customerName:string;customerPhone:string|null;ownerPhone:string|null;vehicleName:string;registration:string|null;startOdometerKm:number|null;endOdometerKm:number|null;additionalChargeProposals:{id:string;amountPaise:number;reason:string;status:string;at:string}[];history:{action:string;at:string;reason:string|null}[]};
 export const driverApi=api.injectEndpoints({endpoints:b=>({
  day:b.query<{date:string;ownerPhone:string|null;items:{kind:'run'|'booking';id:string;runId:string|null;session:string|null;startAt:string;title:string;summary:string;vehicleName:string;registration:string|null;status:string}[];unavailable:{startAt:string;endAt:string}[]},void>({query:()=>'/driver/today',providesTags:['Driver','Run','Booking']}),
  trip:b.query<DriverTrip,string>({query:id=>`/driver/trips/${id}`,providesTags:['Driver','Booking']}),
- progress:b.mutation<DriverTrip,{id:string;stage:string;idempotencyKey:string;odometerKm?:number}>({query:({id,...body})=>({url:`/driver/trips/${id}/progress`,method:'POST',body}),invalidatesTags:['Driver','Booking','Customer','Owner','Location','Notification']}),
+ progress:b.mutation<DriverTrip,{id:string;stage:string;idempotencyKey:string;odometerKm?:number}>({query:({id,...body})=>({url:`/driver/trips/${id}/progress`,method:'POST',body}),async onQueryStarted({id},{dispatch,getState,queryFulfilled}){try{const {data}=await queryFulfilled;if(data.status==='COMPLETED')hideTripTracking(dispatch,getState,'booking',id);}catch{/* Keep server truth. */}},invalidatesTags:['Driver','Booking','Customer','Owner','Location','Notification']}),
  report:b.mutation<{saved:boolean},{id:string;kind:string;message:string;idempotencyKey:string}>({query:({id,...body})=>({url:`/driver/trips/${id}/report`,method:'POST',body}),invalidatesTags:['Driver','Booking','Customer','Owner','Notification']}),
  charge:b.mutation<DriverTrip,{id:string;amountPaise:number;reason:string;idempotencyKey:string}>({query:({id,...body})=>({url:`/driver/trips/${id}/charges`,method:'POST',body}),invalidatesTags:['Driver','Booking','Owner','Notification']}),
  parentContact:b.query<{name:string|null;phone:string|null},{runId:string;childId:string}>({query:({runId,childId})=>`/driver/runs/${runId}/contact/${childId}`}),
  runReport:b.mutation<{saved:boolean},{runId:string;kind:string;message:string;idempotencyKey:string}>({query:({runId,...body})=>({url:`/driver/runs/${runId}/report`,method:'POST',body}),invalidatesTags:['Driver','Run','Owner','Notification']})
 })});
-export const store = configureStore({ reducer: { [api.reducerPath]: api.reducer, auth: authSlice.reducer }, middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(api.middleware) });
+export const store = configureStore({ reducer: { [api.reducerPath]: api.reducer, auth: authSlice.reducer, trackingSocket:socketSlice.reducer }, middleware: (getDefaultMiddleware) => getDefaultMiddleware().concat(api.middleware) });
 export async function cacheAuthenticatedSession(session: AuthResponse) {
-  store.dispatch(setCsrfToken(session.csrfToken));
+  const principal=`${session.user.businessId}:${session.user.id}:${session.user.role}`;
+  store.dispatch(clearTrackingJoins());store.dispatch(api.util.resetApiState());
+  store.dispatch(setAuthenticated({csrfToken:session.csrfToken,principal}));
   await store.dispatch(authApi.util.upsertQueryData('me', undefined, session));
 }
 setupListeners(store.dispatch);

@@ -1,18 +1,49 @@
-import {useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {usePublicLocale} from './public-locale';
-import { CircleMarker, MapContainer, TileLayer, useMapEvents } from 'react-leaflet';
+import {Circle,CircleMarker,MapContainer,TileLayer,useMap,useMapEvents} from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
-type Point = {latitude:number; longitude:number};
-function PinEvents({select}:{select:(point:Point)=>void}) {
+
+export type MapPoint={latitude:number;longitude:number};
+export type DevicePoint=MapPoint&{accuracy:number;timestamp:number};
+const browsingCenter:[number,number]=[22,79];
+
+function MapControls({point,device,hi}:{point:MapPoint|null;device:DevicePoint|null;hi:boolean}){
+  const map=useMap();
+  return <div className="leaflet-top leaflet-right"><div className="leaflet-control" style={{display:'grid',gap:4,margin:10}}>
+    {device&&<button type="button" className="button secondary" onClick={()=>map.setView([device.latitude,device.longitude],Math.max(map.getZoom(),15))}>{hi?'GPS पर जाएँ':'Recenter GPS'}</button>}
+    {point&&<button type="button" className="button secondary" onClick={()=>map.setView([point.latitude,point.longitude],Math.max(map.getZoom(),15))}>{hi?'पिन पर जाएँ':'Recenter pin'}</button>}
+  </div></div>;
+}
+function Viewport({target,report}:{target:MapPoint|null;report?:(point:MapPoint)=>void}){
+  const map=useMap();
+  const previous=useRef<MapPoint|null>(null);
+  useEffect(()=>{
+    if(target&&(previous.current?.latitude!==target.latitude||previous.current?.longitude!==target.longitude)){
+      map.panTo([target.latitude,target.longitude]);
+      if(map.getZoom()<15)map.setZoom(15);
+    }
+    previous.current=target;
+  },[map,target]);
+  useMapEvents({moveend:()=>{if(report){const center=map.getCenter();report({latitude:center.lat,longitude:center.lng});}}});
+  useEffect(()=>{if(report){const center=map.getCenter();report({latitude:center.lat,longitude:center.lng});}},[map,report]);
+  return null;
+}
+function PinEvents({select}:{select:(point:MapPoint)=>void}){
   useMapEvents({click:({latlng})=>select({latitude:latlng.lat,longitude:latlng.wrap().lng})});
   return null;
 }
-export default function BookingPinMap({point,select}:{point:Point|null; select:(point:Point)=>void}) {
+export default function BookingPinMap({point,device,select,onCenter}:{point:MapPoint|null;device?:DevicePoint|null;select:(point:MapPoint)=>void;onCenter?:(point:MapPoint)=>void}){
   const [tileError,setTileError]=useState(false);
   const hi=usePublicLocale().language==='hi';
-  return <>{tileError&&<p role="status">{hi?'नक्शे का कुछ हिस्सा नहीं खुला। जगह पहचान में न आए तो पता लिखें।':'Some map tiles are unavailable. Use your address if you cannot identify the landmark.'}</p>}<MapContainer className="urgent-pin-map" style={{height:260,width:'100%',zIndex:0}} center={point?[point.latitude,point.longitude]:[0,0]} zoom={point?15:2} scrollWheelZoom={false}>
-    <TileLayer eventHandlers={{tileerror:()=>setTileError(true)}} url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'/>
-    {point&&<CircleMarker center={[point.latitude,point.longitude]} radius={8}/>}
-    <PinEvents select={select}/>
-  </MapContainer></>;
+  const initial=device??point;
+  return <div>
+    {!initial&&<p role="status">{hi?'नक्शा देखने की शुरुआती जगह — आपकी लोकेशन नहीं। ज़ूम करें और पिन चुनें।':'Browsing map. This is not your detected location. Zoom and choose a pin.'}</p>}
+    {tileError&&<p role="status">{hi?'नक्शे का कुछ हिस्सा नहीं खुला। जगह पहचान में न आए तो पता लिखें।':'Some map tiles are unavailable. Use your address if you cannot identify the landmark.'}</p>}
+    <MapContainer className="urgent-pin-map" style={{height:260,width:'100%',zIndex:0}} center={initial?[initial.latitude,initial.longitude]:browsingCenter} zoom={initial?15:4} scrollWheelZoom={false}>
+      <TileLayer eventHandlers={{tileerror:()=>setTileError(true)}} url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'/>
+      {device&&<><Circle center={[device.latitude,device.longitude]} radius={device.accuracy} pathOptions={{color:'#125fd4',weight:1,fillOpacity:.08}}/><CircleMarker center={[device.latitude,device.longitude]} radius={7} pathOptions={{color:'#fff',weight:2,fillColor:'#125fd4',fillOpacity:1}}/></>}
+      {point&&<CircleMarker center={[point.latitude,point.longitude]} radius={9} pathOptions={{color:'#8b1e55',weight:3,fillColor:'#f43f8e',fillOpacity:1}}/>}
+      <PinEvents select={select}/><Viewport target={device??point} report={onCenter}/><MapControls point={point} device={device??null} hi={hi}/>
+    </MapContainer>
+  </div>;
 }

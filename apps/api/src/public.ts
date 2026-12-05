@@ -33,17 +33,20 @@ publicRouter.post('/reverse-location', async (req, res) => {
   if (typeof latitude !== 'number' || typeof longitude !== 'number' || !Number.isFinite(latitude) || !Number.isFinite(longitude) || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
     return res.status(400).json({ error: { code: 'INVALID_LOCATION', message: 'Choose a valid point on the map.' } });
   }
+  // A configured, contractually suitable provider is required for public traffic.
+  if (!process.env.REVERSE_GEOCODER_URL) return res.status(503).json({ error: { code: 'LOOKUP_NOT_CONFIGURED', message: 'Address lookup is not configured. Enter a village or landmark.' } });
+  let url: URL;
+  try { url = new URL(process.env.REVERSE_GEOCODER_URL); if (url.protocol !== 'https:') throw new Error('HTTPS required'); }
+  catch { return res.status(503).json({ error: { code: 'LOOKUP_UNAVAILABLE', message: 'Address lookup is unavailable. Enter a landmark.' } }); }
   const key = `${latitude.toFixed(5)},${longitude.toFixed(5)}`;
   const cached = reverseCache.get(key);
   if (cached && cached.expiresAt > Date.now()) return res.json({ address: cached.address });
-  // A configured, contractually suitable provider is required for public traffic.
-  if (!process.env.REVERSE_GEOCODER_URL) return res.status(503).json({ error: { code: 'LOOKUP_NOT_CONFIGURED', message: 'Address lookup is not configured. Enter a village or landmark.' } });
   if (Date.now() - lastReverseRequestAt < 1100) return res.status(429).json({ error: { code: 'LOOKUP_BUSY', message: 'Address lookup is busy. Enter a landmark or try the pin again.' } });
   lastReverseRequestAt = Date.now();
   try {
-    const url = new URL(process.env.REVERSE_GEOCODER_URL);
-    if (url.protocol !== 'https:') throw new Error('Reverse geocoder must use HTTPS.');
-    url.search = new URLSearchParams({ lat: latitude.toFixed(5), lon: longitude.toFixed(5), format: 'jsonv2', addressdetails: '1', zoom: '18' }).toString();
+    // Nominatim-compatible reverse APIs take latitude in lat and longitude in lon.
+    url.searchParams.set('lat',latitude.toFixed(5));url.searchParams.set('lon',longitude.toFixed(5));
+    url.searchParams.set('format','jsonv2');url.searchParams.set('addressdetails','1');url.searchParams.set('zoom','18');
     const response = await fetch(url, { headers: { 'User-Agent': 'SafeRide/0.1 (pickup address lookup)', Accept: 'application/json', ...(process.env.REVERSE_GEOCODER_API_KEY ? { Authorization: `Bearer ${process.env.REVERSE_GEOCODER_API_KEY}` } : {}) }, signal: AbortSignal.timeout(6000) });
     if (!response.ok) return res.status(503).json({ error: { code: 'LOOKUP_UNAVAILABLE', message: 'Address lookup is unavailable. Enter a landmark.' } });
     const result: unknown = await response.json();

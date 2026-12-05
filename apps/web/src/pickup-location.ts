@@ -1,63 +1,96 @@
-import { useEffect, useRef, useState } from 'react';
+import {useEffect,useRef,useState} from 'react';
 
-export type PickupFix = { latitude: number; longitude: number; accuracy: number; timestamp: number };
-export const pickupOptions = { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 };
+export type PickupFix={latitude:number;longitude:number;accuracy:number;timestamp:number};
+export type FixQuality='preferred'|'usable'|'approximate'|'unsuitable'|'invalid';
+export type AcquisitionResult={kind:'fix';fix:PickupFix;quality:Exclude<FixQuality,'invalid'|'unsuitable'>}|{kind:'error';reason:'denied'|'timeout'|'unavailable'|'unsupported'|'insecure'|'unsuitable'};
+export type AcquisitionThresholds={preferred:number;usable:number;approximate:number;freshMs:number;durationMs:number};
+export const pickupThresholds:AcquisitionThresholds={preferred:50,usable:100,approximate:1000,freshMs:15000,durationMs:28000};
+export const pickupOptions:PositionOptions={enableHighAccuracy:true,maximumAge:0,timeout:12000};
 
-export function classifyPickup(position: GeolocationPosition) {
-  const { latitude, longitude, accuracy } = position.coords;
-  const age = Date.now() - position.timestamp;
-  if (![latitude, longitude, accuracy, age].every(Number.isFinite) || Math.abs(latitude) > 90 ||
-      Math.abs(longitude) > 180 || accuracy < 0 || age < -1000 || age > 30000) return 'invalid';
-  if (accuracy > 5000) return 'very-coarse';
-  return accuracy > 100 ? 'coarse' : 'usable';
+export function classifyPickup(position:{coords:Pick<GeolocationCoordinates,'latitude'|'longitude'|'accuracy'>;timestamp:number},now=Date.now(),limits=pickupThresholds):FixQuality {
+  const {latitude,longitude,accuracy}=position.coords,age=now-position.timestamp;
+  if(![latitude,longitude,accuracy,age].every(Number.isFinite)||Math.abs(latitude)>90||Math.abs(longitude)>180||accuracy<0||age< -1000||age>limits.freshMs)return 'invalid';
+  if(accuracy<=limits.preferred)return 'preferred';
+  if(accuracy<=limits.usable)return 'usable';
+  if(accuracy<=limits.approximate)return 'approximate';
+  return 'unsuitable';
 }
 
-export function usePickupLookup(hi: boolean, select: (point: PickupFix | null) => void, allowApproximate=false) {
-  const version = useRef(0);
-  const [message, setMessage] = useState('');
-  const [suggestion, setSuggestion] = useState('');
-  const [locating, setLocating] = useState(false);
-  function cancel() {
-    version.current++;
-    setLocating(false);
-    setMessage('');
-    setSuggestion('');
-  }
-  useEffect(() => { cancel(); return () => { version.current++; }; }, [hi]);
-  function locate() {
+export function startPickupAcquisition(onResult:(result:AcquisitionResult)=>void, options:{geolocation?:Geolocation;secureContext?:boolean;limits?:AcquisitionThresholds;now?:()=>number}={}) {
+  const geo=options.geolocation??(typeof navigator==='undefined'?undefined:navigator.geolocation);
+  const secure=options.secureContext??(typeof window!=='undefined'&&window.isSecureContext);
+  const limits=options.limits??pickupThresholds,now=options.now??Date.now;
+  let active=true,watchId:number|undefined,timer:ReturnType<typeof setTimeout>|undefined;
+  const observations:PickupFix[]=[];
+  let denied=false,timedOut=false,unavailable=false,unsuitable=false;
+  const cancel=()=>{active=false;if(timer!==undefined)clearTimeout(timer);if(watchId!==undefined)geo?.clearWatch(watchId);};
+  const finish=()=>{
+    if(!active)return;
+    const best=observations.filter(fix=>classifyPickup({coords:fix,timestamp:fix.timestamp},now(),limits)!=='invalid').sort((a,b)=>a.accuracy-b.accuracy||b.timestamp-a.timestamp)[0];
+    const quality=best?classifyPickup({coords:best,timestamp:best.timestamp},now(),limits):'invalid';
     cancel();
-    select(null);
-    const request = version.current;
-    function unavailable() {
-      if (request !== version.current) return;
-      setLocating(false);
-      setMessage(hi ? 'GPS नहीं मिला या अनुमति नहीं मिली। अपना गाँव और पहचान की जगह लिखें।' : 'Location unavailable or permission denied. Enter your village and landmark.');
-    }
-    if (!navigator.geolocation) return unavailable();
-    setLocating(true);
-    setMessage(hi ? 'GPS की अनुमति माँगी जा रही है…' : 'Requesting location permission…');
-    navigator.geolocation.getCurrentPosition(async position => {
-      if (request !== version.current) return;
-      setLocating(false);
-      const classification = classifyPickup(position);
-      if (classification === 'invalid') return unavailable();
-      const { latitude, longitude, accuracy } = position.coords;
-      const radius = '±' + Math.round(accuracy) + (hi ? ' मीटर' : ' m');
-      if (classification === 'coarse' || classification === 'very-coarse') {
-        setMessage(hi ? 'नेटवर्क की अनुमानित जगह हो सकती है (' + radius + ')। अपना गाँव या पहचान की जगह लिखें।' : 'Location is approximate (' + radius + '). Enter your village or landmark.');
-        setMessage(previous=>previous+' · '+new Date(position.timestamp).toLocaleString());
-        if(allowApproximate && classification==='coarse')select({latitude,longitude,accuracy,timestamp:position.timestamp});
-        return;
-      }
-      select({ latitude, longitude, accuracy, timestamp: position.timestamp });
-      setMessage(hi ? 'जगह मिली (' + radius + ')। अपना गाँव या पहचान की जगह पक्की करें।' : 'Location found (' + radius + '). Confirm your village or landmark.');
-      try {
-        const response = await fetch('/api/public/reverse-location', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ latitude, longitude }) });
-        if (!response.ok) return;
-        const data = await response.json();
-        if (request === version.current && typeof data.address === 'string') setSuggestion(data.address);
-      } catch { /* The customer can confirm the point with a typed landmark. */ }
-    }, unavailable, pickupOptions);
+    if(!denied&&best&&quality!=='invalid'&&quality!=='unsuitable')onResult({kind:'fix',fix:best,quality});
+    else onResult({kind:'error',reason:denied?'denied':unsuitable?'unsuitable':timedOut?'timeout':unavailable?'unavailable':'timeout'});
+  };
+  if(!secure){queueMicrotask(()=>{if(active){cancel();onResult({kind:'error',reason:'insecure'});}});return cancel;}
+  if(!geo?.watchPosition){queueMicrotask(()=>{if(active){cancel();onResult({kind:'error',reason:'unsupported'});}});return cancel;}
+  timer=setTimeout(finish,limits.durationMs);
+  try {
+    watchId=geo.watchPosition(position=>{
+      if(!active)return;
+      const quality=classifyPickup(position,now(),limits);
+      if(quality==='invalid')return;
+      if(quality==='unsuitable'){unsuitable=true;return;}
+      const {latitude,longitude,accuracy}=position.coords;
+      observations.push({latitude,longitude,accuracy,timestamp:position.timestamp});
+      if(observations.length>30)observations.shift();
+      if(quality==='preferred')finish();
+    },error=>{
+      if(!active)return;
+      if(error.code===1){denied=true;finish();}
+      else if(error.code===3)timedOut=true;
+      else unavailable=true;
+    },pickupOptions);
+    if(!active)geo.clearWatch(watchId);
+  } catch {unavailable=true;finish();}
+  return cancel;
+}
+
+const messages={
+  en:{denied:'Location permission denied. Allow precise location or enter your village and landmark.',timeout:'GPS timed out. Retry outdoors or use a map pin or typed landmark.',unavailable:'Location signal unavailable. Retry or use a map pin or typed landmark.',unsupported:'This browser does not support location. Use a map pin or typed landmark.',insecure:'Location requires a secure HTTPS page. Use a map pin or typed landmark.',unsuitable:'Location is too approximate for automatic pickup. Use a map pin or typed landmark.'},
+  hi:{denied:'लोकेशन की अनुमति नहीं मिली। सटीक अनुमति दें या गाँव और पहचान की जगह लिखें।',timeout:'GPS समय पर नहीं मिला। फिर कोशिश करें या नक्शे का पिन/पता चुनें।',unavailable:'लोकेशन सिग्नल नहीं मिला। फिर कोशिश करें या नक्शे का पिन/पता चुनें।',unsupported:'यह ब्राउज़र लोकेशन नहीं देता। नक्शे का पिन या पता चुनें।',insecure:'लोकेशन के लिए सुरक्षित HTTPS पेज चाहिए। नक्शे का पिन या पता चुनें।',unsuitable:'लोकेशन बहुत अनुमानित है। नक्शे का पिन या पता चुनें।'}
+} as const;
+
+export function usePickupLookup(hi:boolean,select:(point:PickupFix|null)=>void) {
+  const version=useRef(0),session=useRef<(()=>void)|null>(null);
+  const [message,setMessage]=useState(''),[suggestion,setSuggestion]=useState(''),[reverseStatus,setReverseStatus]=useState('Not requested'),[locating,setLocating]=useState(false);
+  function cancel(){version.current++;session.current?.();session.current=null;setLocating(false);setMessage('');setSuggestion('');setReverseStatus('Not requested');}
+  useEffect(()=>()=>{version.current++;session.current?.();session.current=null;},[]);
+  useEffect(()=>{cancel();},[hi]);
+  function locate(){
+    cancel();select(null);
+    const request=version.current;
+    setLocating(true);setMessage(hi?'सटीक GPS जगह खोज रहे हैं…':'Looking for a precise GPS location…');
+    session.current=startPickupAcquisition(result=>{
+      if(request!==version.current)return;
+      session.current=null;setLocating(false);
+      if(result.kind==='error'){setMessage(messages[hi?'hi':'en'][result.reason]);return;}
+      const {fix,quality}=result,radius=`±${Math.round(fix.accuracy)} m`;
+      select(fix);
+      setMessage(quality==='approximate'?(hi?`लोकेशन अनुमानित है (${radius}); सटीक अनुमति जाँचें और नक्शे/पते से पुष्टि करें।`:`Location is approximate (${radius}); check precise permission and confirm against the map/address.`):(hi?`GPS जगह मिली (${radius})। नक्शे और पते से पुष्टि करें।`:`GPS location found (${radius}). Confirm against the map and address.`));
+      if(quality==='approximate')return;
+      void (async()=>{
+        try{
+          setReverseStatus('Requesting');
+          const response=await fetch('/api/public/reverse-location',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({latitude:fix.latitude,longitude:fix.longitude})});
+          if(request!==version.current)return;
+          setReverseStatus(`HTTP ${response.status}`);
+          if(!response.ok)return;
+          const data:unknown=await response.json();
+          if(request===version.current&&typeof data==='object'&&data!==null&&'address' in data&&typeof data.address==='string')setSuggestion(data.address);
+        }catch{if(request===version.current)setReverseStatus('Network error');}
+      })();
+    });
   }
-  return { locate, locating, message, setMessage, suggestion, cancel };
+  return {locate,locating,message,setMessage,suggestion,reverseStatus,cancel};
 }

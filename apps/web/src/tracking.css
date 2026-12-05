@@ -4,6 +4,7 @@
 
 
 
-.vehicle-recenter{position:absolute;right:8px;top:8px;z-index:500}.track-vehicle{transition:transform .4s linear}@media(prefers-reduced-motion:reduce){.track-vehicle{transition:none}}
+.track-vehicle{transition:none}
 
 .track-map-fallback{bottom:24px;pointer-events:none}
+.track-map-controls{display:grid;gap:6px;margin:10px}.track-map-controls .button{min-height:38px;padding:7px 10px;background:white}.track-filters{display:flex;gap:8px;flex-wrap:wrap}.owner-live-card-head{min-width:0}.owner-live-card-head strong{display:block}.owner-live-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}@media(max-width:760px){.track-filters .button{flex:1}.track-map-controls .button{font-size:12px}}

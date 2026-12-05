@@ -140,7 +140,7 @@ export function createAuthRouter(webOrigin: string, secure: boolean) {
     } catch (error) { return next(error); }
   });
   router.get('/me', requireAuth, (req, res) => res.json({ user: principal(req.auth!.user), csrfToken: req.auth!.session.csrfToken }));
-  router.post('/logout', requireAuth, requireCsrf, async (req, res, next) => { try { await Session.updateOne({ _id: req.auth!.session._id }, { $set: { revokedAt: new Date() } }); res.clearCookie(COOKIE, { httpOnly: true, secure, sameSite: 'lax', path: '/' }); return res.status(204).end(); } catch (error) { return next(error); } });
+  router.post('/logout', requireAuth, requireCsrf, async (req, res, next) => { try { await Session.updateOne({ _id: req.auth!.session._id }, { $set: { revokedAt: new Date() } }); await (await import('./tracking.js')).revokeTrackingForAuthSession(req.auth!.session._id); res.clearCookie(COOKIE, { httpOnly: true, secure, sameSite: 'lax', path: '/' }); return res.status(204).end(); } catch (error) { return next(error); } });
   router.post('/password-reset/request', (_req, res) => res.json({ message: 'Automated recovery is not configured. Please contact the operator for a one-time assisted reset.' }));
   router.post('/accept-invite', async (req, res, next) => {
     const parsed = TokenPasswordInputSchema.safeParse(req.body);

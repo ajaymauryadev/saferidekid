@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
@@ -28,6 +28,25 @@ describe('public data and enquiries', () => {
       expect(unavailable.body.error.code).toBe('LOOKUP_NOT_CONFIGURED');
       expect(unavailable.body).not.toHaveProperty('address');
     } finally { if (previous) process.env.REVERSE_GEOCODER_URL = previous; }
+  });
+  it('uses configured reverse coordinates, parses only an address suggestion, caches it, and falls back on provider failure', async () => {
+    const oldUrl=process.env.REVERSE_GEOCODER_URL,oldFetch=globalThis.fetch;
+    process.env.REVERSE_GEOCODER_URL='https://example.test/reverse?tenant=test';
+    const provider=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({display_name:'Village road, district'})}).mockRejectedValueOnce(new Error('timeout'));
+    globalThis.fetch=provider as typeof fetch;
+    try {
+      const first=await request(app).post('/api/public/reverse-location').send({latitude:27.123456,longitude:80.654321});
+      expect(first.body).toEqual({address:'Village road, district'});
+      const called=new URL(provider.mock.calls[0][0]);
+      expect(called.searchParams.get('lat')).toBe('27.12346');expect(called.searchParams.get('lon')).toBe('80.65432');
+      expect(called.searchParams.get('tenant')).toBe('test');
+      expect(provider.mock.calls[0][1].signal).toBeDefined();
+      const cached=await request(app).post('/api/public/reverse-location').send({latitude:27.123456,longitude:80.654321});
+      expect(cached.body).toEqual(first.body);expect(provider).toHaveBeenCalledTimes(1);
+      await new Promise(resolve=>setTimeout(resolve,1150));
+      const failed=await request(app).post('/api/public/reverse-location').send({latitude:27.223456,longitude:80.754321});
+      expect(failed.status).toBe(503);expect(failed.body).not.toHaveProperty('address');
+    } finally {globalThis.fetch=oldFetch;if(oldUrl)process.env.REVERSE_GEOCODER_URL=oldUrl;else delete process.env.REVERSE_GEOCODER_URL;}
   });
   it('returns only configured public business fields', async () => {
     const response = await request(app).get('/api/public/business');
