@@ -52,7 +52,11 @@ export function BookingLocation({field,address,point,setAddress,setPoint,onPendi
   return <div className="booking-location">
     <label>{hi?name+' गाँव या पहचान की जगह':(pickup?'Pickup':'Destination')+' village or landmark'}
       <input autoComplete={pickup?'street-address':'off'} value={address} maxLength={250} placeholder={hi?'गाँव, सड़क, पिन कोड या पहचान की जगह':'Village, road, PIN code or landmark'} onChange={e=>{
-        searchRequest.current++;gps.cancel();setAddress(e.target.value);setPoint(null);setDevice(null);setSearchCenter(null);setSearchMessage('');setSearching(false);discardSaved();setProposal(null);setOpen(false);
+        const keepSelectedPin=!gps.locating&&!!selected&&(selected.source==='GPS'||selected.source==='MAP');
+        searchRequest.current++;gps.cancel();setAddress(e.target.value);setSearchCenter(null);setSearchMessage('');setSearching(false);discardSaved();
+        if(keepSelectedPin){
+          if(point){const {confirmed: _confirmed,...candidate}=point;void _confirmed;setProposal(candidate);setPoint(null);}
+        }else{setPoint(null);setDevice(null);setProposal(null);setOpen(false);}
       }}/>
     </label>
     <button type="button" className="button secondary" disabled={gps.locating} onClick={gps.locate}>{hi?(pickup?'मेरी लोकेशन लें':'गंतव्य के लिए मेरी लोकेशन लें'):(pickup?'Use my location':'Use my location for destination')}</button>
