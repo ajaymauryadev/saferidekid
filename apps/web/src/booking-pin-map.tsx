@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {usePublicLocale} from './public-locale';
-import {Circle,CircleMarker,MapContainer,TileLayer,useMap,useMapEvents} from 'react-leaflet';
+import {Circle,CircleMarker,MapContainer,TileLayer,Tooltip,useMap,useMapEvents} from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 
 export type MapPoint={latitude:number;longitude:number};
@@ -31,7 +31,7 @@ function PinEvents({select}:{select:(point:MapPoint)=>void}){
   useMapEvents({click:({latlng})=>select({latitude:latlng.lat,longitude:latlng.wrap().lng})});
   return null;
 }
-export default function BookingPinMap({point,device,searchCenter,select,onCenter}:{point:MapPoint|null;device?:DevicePoint|null;searchCenter?:MapPoint|null;select:(point:MapPoint)=>void;onCenter?:(point:MapPoint)=>void}){
+export default function BookingPinMap({point,device,searchCenter,label,select,onCenter}:{point:MapPoint|null;device?:DevicePoint|null;searchCenter?:MapPoint|null;label?:string;select:(point:MapPoint)=>void;onCenter?:(point:MapPoint)=>void}){
   const [tileError,setTileError]=useState(false);
   const hi=usePublicLocale().language==='hi';
   const initial=point??device??searchCenter;
@@ -41,7 +41,7 @@ export default function BookingPinMap({point,device,searchCenter,select,onCenter
     {initial&&<MapContainer className="urgent-pin-map" style={{height:260,width:'100%',zIndex:0}} center={[initial.latitude,initial.longitude]} zoom={device||point?15:12} scrollWheelZoom={false}>
       <TileLayer eventHandlers={{tileerror:()=>setTileError(true)}} url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'/>
       {device&&<><Circle center={[device.latitude,device.longitude]} radius={device.accuracy} pathOptions={{color:'#125fd4',weight:1,fillOpacity:.08}}/><CircleMarker center={[device.latitude,device.longitude]} radius={7} pathOptions={{color:'#fff',weight:2,fillColor:'#125fd4',fillOpacity:1}}/></>}
-      {point&&<CircleMarker center={[point.latitude,point.longitude]} radius={9} pathOptions={{color:'#8b1e55',weight:3,fillColor:'#f43f8e',fillOpacity:1}}/>}
+      {point&&<CircleMarker center={[point.latitude,point.longitude]} radius={9} pathOptions={{color:'#8b1e55',weight:3,fillColor:'#f43f8e',fillOpacity:1}}>{label&&<Tooltip direction="top" offset={[0,-10]} permanent>{label.slice(0,100)}</Tooltip>}</CircleMarker>}
       <PinEvents select={select}/><Viewport target={point??device??searchCenter??null} minimumZoom={device||point?15:12} report={onCenter}/><MapControls point={point} device={device??null} hi={hi}/>
     </MapContainer>}
   </div>;

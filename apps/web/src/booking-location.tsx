@@ -45,7 +45,7 @@ export function BookingLocation({field,address,point,setAddress,setPoint,onPendi
     setSearchCenter(null);
     setProposal(fix?{...fix,source:'GPS'}:null);
     if(fix)setOpen(true);
-  });
+  },found=>{if(!address.trim())setAddress(found);});
   function clear(){
     searchRequest.current++;gps.cancel();setProposal(null);setPoint(null);setDevice(null);setSearchCenter(null);setSearchMessage('');setSearching(false);discardSaved();setOpen(false);
   }
@@ -60,9 +60,10 @@ export function BookingLocation({field,address,point,setAddress,setPoint,onPendi
     <button type="button" className="button secondary" disabled={searching||address.trim().length<3} onClick={()=>void searchPlace()}>{searching?(hi?'जगह खोज रहे हैं…':'Searching…'):(hi?'लिखी जगह नक्शे पर खोजें':'Find typed place on map')}</button>
     {searchMessage&&<p role="status">{searchMessage} <small>© OpenStreetMap contributors</small></p>}
     {gps.message&&<p role="status">{gps.message}</p>}
+    {gps.addressMessage&&<p role="status">{gps.addressMessage}</p>}
     {gps.suggestion&&<p>{hi?'पते का सुझाव':'Suggested address'} · {gps.suggestion} <button type="button" className="button secondary" onClick={()=>setAddress(gps.suggestion)}>{hi?'यह पता इस्तेमाल करें':'Use this address'}</button></p>}
     {open&&(selected||device||searchCenter)&&<><p>{hi?'नक्शा ज़ूम करें और सही जगह पर टैप करें, या सिर्फ़ पता लिखें।':'Zoom to your landmark and tap to place a pin, or use the typed address.'}</p>
-      <Suspense fallback={<p>…</p>}><PinMap point={selected??null} device={device} searchCenter={searchCenter} onCenter={diagnosticsEnabled&&pickup?setMapCenter:undefined} select={p=>{gps.cancel();setPoint(null);discardSaved();setProposal({...p,source:'MAP'})}}/></Suspense></>}
+      <Suspense fallback={<p>…</p>}><PinMap point={selected??null} device={device} searchCenter={searchCenter} label={address.trim()} onCenter={diagnosticsEnabled&&pickup?setMapCenter:undefined} select={p=>{gps.cancel();setPoint(null);discardSaved();setProposal({...p,source:'MAP'})}}/></Suspense></>}
     {selected&&<div className="quick-confirm"><strong>{hi?name+' जगह की पुष्टि करें':'Confirm '+field+' location'}</strong>
       <p>{selected.latitude.toFixed(5)}, {selected.longitude.toFixed(5)} · {selected.source==='SAVED'?(hi?'पहले सहेजी गई जगह — फिर पुष्टि करें':'Saved location — reconfirm before booking'):selected.source==='GPS'?'GPS':hi?'मानचित्र पिन':'Map pin'} {selected.accuracy!=null&&'±'+Math.round(selected.accuracy)+' m'} {selected.timestamp&&new Date(selected.timestamp).toLocaleString()}</p>
       {(proposal||savedPoint)?<button type="button" className="button secondary" disabled={address.trim().length<5} onClick={()=>{const candidate=proposal??savedPoint;if(!candidate)return;const confirmed={...candidate,confirmed:true as const};if(!ConfirmedBookingPointSchema.safeParse(confirmed).success){gps.setMessage(hi?'GPS जगह पुरानी है। फिर से GPS लें या पिन चुनें।':'GPS reading is stale. Retry GPS or choose a map pin.');setProposal(null);return;}gps.cancel();setPoint(confirmed);setProposal(null);discardSaved();}}>{hi?'यह '+name+' पक्का करें':'Confirm '+field}</button>:<span>{hi?'पुष्टि हो गई':'Confirmed'}</span>}

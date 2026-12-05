@@ -61,10 +61,10 @@ const messages={
   hi:{denied:'लोकेशन की अनुमति नहीं मिली। सटीक अनुमति दें या गाँव और पहचान की जगह लिखें।',timeout:'GPS समय पर नहीं मिला। फिर कोशिश करें या नक्शे का पिन/पता चुनें।',unavailable:'लोकेशन सिग्नल नहीं मिला। फिर कोशिश करें या नक्शे का पिन/पता चुनें।',unsupported:'यह ब्राउज़र लोकेशन नहीं देता। नक्शे का पिन या पता चुनें।',insecure:'लोकेशन के लिए सुरक्षित HTTPS पेज चाहिए। नक्शे का पिन या पता चुनें।',unsuitable:'लोकेशन बहुत अनुमानित है। नक्शे का पिन या पता चुनें।'}
 } as const;
 
-export function usePickupLookup(hi:boolean,select:(point:PickupFix|null)=>void) {
+export function usePickupLookup(hi:boolean,select:(point:PickupFix|null)=>void,onAddressFound?:(address:string)=>void) {
   const version=useRef(0),session=useRef<(()=>void)|null>(null);
-  const [message,setMessage]=useState(''),[suggestion,setSuggestion]=useState(''),[reverseStatus,setReverseStatus]=useState('Not requested'),[locating,setLocating]=useState(false);
-  function cancel(){version.current++;session.current?.();session.current=null;setLocating(false);setMessage('');setSuggestion('');setReverseStatus('Not requested');}
+  const [message,setMessage]=useState(''),[suggestion,setSuggestion]=useState(''),[addressMessage,setAddressMessage]=useState(''),[reverseStatus,setReverseStatus]=useState('Not requested'),[locating,setLocating]=useState(false);
+  function cancel(){version.current++;session.current?.();session.current=null;setLocating(false);setMessage('');setSuggestion('');setAddressMessage('');setReverseStatus('Not requested');}
   useEffect(()=>()=>{version.current++;session.current?.();session.current=null;},[]);
   useEffect(()=>{cancel();},[hi]);
   function locate(){
@@ -78,19 +78,22 @@ export function usePickupLookup(hi:boolean,select:(point:PickupFix|null)=>void) 
       const {fix,quality}=result,radius=`±${Math.round(fix.accuracy)} m`;
       select(fix);
       setMessage(quality==='approximate'?(hi?`लोकेशन अनुमानित है (${radius}); सटीक अनुमति जाँचें और नक्शे/पते से पुष्टि करें।`:`Location is approximate (${radius}); check precise permission and confirm against the map/address.`):(hi?`GPS जगह मिली (${radius})। नक्शे और पते से पुष्टि करें।`:`GPS location found (${radius}). Confirm against the map and address.`));
-      if(quality==='approximate')return;
+      if(quality==='approximate'){setAddressMessage(hi?'GPS अनुमानित है। सही गाँव या पहचान की जगह खुद लिखें।':'GPS is approximate. Enter the actual village or landmark.');return;}
       void (async()=>{
         try{
           setReverseStatus('Requesting');
           const response=await fetch('/api/public/reverse-location',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({latitude:fix.latitude,longitude:fix.longitude})});
           if(request!==version.current)return;
           setReverseStatus(`HTTP ${response.status}`);
-          if(!response.ok)return;
+          if(!response.ok){setAddressMessage(hi?'GPS पिन मिल गया, लेकिन गाँव का नाम नहीं मिला। सही गाँव या पहचान की जगह लिखें।':'GPS pin found, but the village name was unavailable. Enter the actual village or landmark.');return;}
           const data:unknown=await response.json();
-          if(request===version.current&&typeof data==='object'&&data!==null&&'address' in data&&typeof data.address==='string')setSuggestion(data.address);
-        }catch{if(request===version.current)setReverseStatus('Network error');}
+          if(request===version.current&&typeof data==='object'&&data!==null&&'address' in data&&typeof data.address==='string'){
+            const found=data.address.trim();
+            if(found){setSuggestion(found);onAddressFound?.(found);setAddressMessage(hi?'नक्शे का पता सुझाव भरा गया है। सही गाँव और पिकअप जगह जाँचें।':'A map address suggestion was filled. Check the actual village and pickup spot.');}
+          }
+        }catch{if(request===version.current){setReverseStatus('Network error');setAddressMessage(hi?'गाँव का नाम नहीं मिल सका। सही गाँव या पहचान की जगह लिखें।':'Village name lookup failed. Enter the actual village or landmark.');}}
       })();
     });
   }
-  return {locate,locating,message,setMessage,suggestion,reverseStatus,cancel};
+  return {locate,locating,message,setMessage,suggestion,addressMessage,reverseStatus,cancel};
 }
