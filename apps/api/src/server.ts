@@ -2,6 +2,7 @@ import './load-env.js';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import express from 'express';
+import { pinoHttp } from 'pino-http';
 import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { createApp } from './app.js';
@@ -19,7 +20,7 @@ const allowedHosts = config.NODE_ENV === 'production' ? [...new Set([
   ...(config.API_ALLOWED_HOSTS ?? '').split(',').map(value=>value.trim().toLowerCase())
 ].filter((host): host is string=>!!host))] : undefined;
 mongoose.set('autoIndex',config.NODE_ENV !== 'production');
-const app = createApp(config.WEB_ORIGIN,config.NODE_ENV === 'production',allowedHosts);
+const app = createApp(config.WEB_ORIGIN,config.NODE_ENV === 'production',allowedHosts,pinoHttp({ redact: { paths: ['req.headers.authorization', 'req.headers.cookie', 'res.headers.set-cookie', 'req.body.password', 'req.body.phone', 'req.body.email'], censor: '[Redacted]' }, serializers: { req: (req) => ({ method: req.method, url: req.url }), res: (res) => ({ statusCode: res.statusCode }) } }));
 if (config.SERVE_WEB_DIST === 'true') {
   const webDist=resolve(process.cwd(),'apps/web/dist');
   if (!existsSync(resolve(webDist,'index.html'))) { console.error('Built frontend missing. Run npm run build before starting single-origin service.'); process.exit(1); }

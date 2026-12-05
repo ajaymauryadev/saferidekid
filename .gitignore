@@ -4,7 +4,11 @@ apps/web/node_modules/
 dist/
 .env
 .env.local
+.dev.vars*
+cloudflare/probe/.dev.vars*
 .vercel/
+.wrangler/
+cloudflare/probe/
 coverage/
 playwright-report/
 docs

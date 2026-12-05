@@ -1,8 +1,7 @@
-import express, { type ErrorRequestHandler } from 'express';
+import express, { type ErrorRequestHandler, type RequestHandler } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import mongoose from 'mongoose';
-import { pinoHttp } from 'pino-http';
 import cookieParser from 'cookie-parser';
 import { publicRouter } from './public.js';
 import { createAuthRouter, isAllowedWebOrigin } from './auth.js';
@@ -27,7 +26,7 @@ import { createOwnerOverviewRouter } from './owner-overview.js';
 import {createFinanceRouter,createCustomerFinanceRouter} from './finance.js';
 
 const databaseState = () => ['disconnected', 'connected', 'connecting', 'disconnecting'][mongoose.connection.readyState] as 'connected' | 'disconnected' | 'connecting' | 'disconnecting';
-export function createApp(webOrigin: string, secureCookies = process.env.NODE_ENV === 'production', allowedHosts?: readonly string[]) {
+export function createApp(webOrigin: string, secureCookies = process.env.NODE_ENV === 'production', allowedHosts?: readonly string[], requestLogger?: RequestHandler) {
   const app = express();
   app.disable('x-powered-by');
   if (allowedHosts?.length) app.use((req, res, next) => {
@@ -40,7 +39,7 @@ export function createApp(webOrigin: string, secureCookies = process.env.NODE_EN
     referrerPolicy:{policy:'strict-origin-when-cross-origin'}
   }));
   app.use(cors({ origin: (origin, callback) => callback(null, !origin || isAllowedWebOrigin(origin, webOrigin)), credentials: true, methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] }));
-  app.use(pinoHttp({ redact: { paths: ['req.headers.authorization', 'req.headers.cookie', 'res.headers.set-cookie', 'req.body.password', 'req.body.phone', 'req.body.email'], censor: '[Redacted]' }, serializers: { req: (req) => ({ method: req.method, url: req.url }), res: (res) => ({ statusCode: res.statusCode }) } }));
+  if (requestLogger) app.use(requestLogger);
   app.use(express.json({ limit: '32kb' }));
   app.use(cookieParser());
   app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'saferide-api' }));

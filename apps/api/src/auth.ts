@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import { compare, hash, hashSync } from 'bcryptjs';
+import { compare, hash, setRandomFallback } from 'bcryptjs';
 import { LoginInputSchema, SignupInputSchema, TokenPasswordInputSchema, type Principal, type Role } from '@saferide/shared';
 import { Business } from './models.js';
 import { ActionToken, Session, User } from './auth-models.js';
@@ -11,7 +11,8 @@ import {StudentAccess} from './student-access-models.js';
 
 const COOKIE = 'sr_session';
 const SESSION_MS = 7 * 24 * 60 * 60_000;
-const DUMMY_HASH = hashSync('unused-secret-never-valid', 12);
+setRandomFallback(length => Array.from(randomBytes(length)));
+const DUMMY_HASH = '$2b$12$AXeL70.Z2VXEZGq/gFt92OqkfnUsDXwXtK0z.osK8x1Pms5EE8Cva';
 const attempts = new Map<string, { count: number; resetAt: number }>();
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 export const newToken = () => randomBytes(32).toString('base64url');

@@ -17,6 +17,22 @@ beforeAll(async () => {
 afterAll(async () => { await mongoose.disconnect(); await mongo.stop(); });
 
 describe('public data and enquiries', () => {
+  it('finds a browsing center without confirming a pickup point', async () => {
+    const oldFetch=globalThis.fetch;
+    const provider=vi.fn().mockResolvedValue({ok:true,json:async()=>({features:[{geometry:{coordinates:[80.9462,26.8467]},properties:{name:'Lucknow',state:'Uttar Pradesh',country:'India'}}]})});
+    globalThis.fetch=provider as typeof fetch;
+    try {
+      expect((await request(app).get('/api/public/place-search?q=ab')).status).toBe(400);
+      const found=await request(app).get('/api/public/place-search?q=Lucknow');
+      expect(found.status).toBe(200);
+      expect(found.body).toEqual({latitude:26.8467,longitude:80.9462,label:'Lucknow, Uttar Pradesh, India',attribution:'© OpenStreetMap contributors'});
+      expect(found.body).not.toHaveProperty('confirmed');
+      const url=new URL(provider.mock.calls[0][0]);
+      expect(url.searchParams.get('q')).toBe('Lucknow');
+      expect((await request(app).get('/api/public/place-search?q=Lucknow')).body).toEqual(found.body);
+      expect(provider).toHaveBeenCalledTimes(1);
+    } finally {globalThis.fetch=oldFetch;}
+  });
   it('never guesses an address when reverse geocoding is unconfigured', async () => {
     const previous = process.env.REVERSE_GEOCODER_URL;
     delete process.env.REVERSE_GEOCODER_URL;

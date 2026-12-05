@@ -135,6 +135,7 @@ export const customerApi = api.injectEndpoints({ endpoints: builder => ({
       void cacheEntryRemoved.then(()=>{removed=true;if(joinTimer)window.clearTimeout(joinTimer);if(retryTimer)window.clearTimeout(retryTimer);socket?.disconnect();if(generation===(getState() as RootState).auth.generation)dispatch(setTrackingJoin({key,joined:false}));});
       try {
         await cacheDataLoaded;
+        if (import.meta.env.MODE === 'cloudflare') return;
         const {io}=await import('socket.io-client');
         if(!valid())return;
         socket=io({

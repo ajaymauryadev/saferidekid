@@ -1,0 +1,20 @@
+{
+  "name": "saferidekids-preview",
+  "compatibility_date": "2026-12-05",
+  "main": "./cloudflare/preview-worker.ts",
+  "alias": { "mongoose": "./node_modules/mongoose-worker/index.js" },
+  "vars": {
+    "WEB_ORIGIN": "https://saferidekids-preview.ajaykmaurya-dev.workers.dev",
+    "NODE_ENV": "production"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "API", "class_name": "SafeRideApi" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SafeRideApi"] }],
+  "assets": {
+    "directory": "./apps/web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/socket.io/*"]
+  }
+}
