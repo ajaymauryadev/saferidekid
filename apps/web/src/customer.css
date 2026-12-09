@@ -5,4 +5,40 @@
 @media(max-width:600px){.customer-workspace .page-body{padding:16px 14px calc(86px + env(safe-area-inset-bottom))}.customer-greeting{padding:0}.ride-panel,.customer-panel{padding:17px}.customer-actions{gap:7px}.quick-action{font-size:11px;min-height:93px;padding:7px}.ride-title{align-items:flex-start}.ride-title h2{font-size:19px}.ride-title .status-pill{font-size:10px}.customer-greeting h2{font-size:25px}}
 .journey-timeline{margin:20px 0;padding:18px;border-radius:14px;background:#f5f9fd}.journey-timeline ol{padding-left:20px}.journey-timeline li{padding:8px 0}.journey-timeline span,.journey-timeline small{display:block;color:#64748b}
 
+/* Parent's first screen: clear child status and three daily actions. */
+.customer-workspace .page-body{max-width:1220px}
+.customer-home{gap:22px}
+.customer-greeting{padding:12px 2px 3px}
+.customer-greeting h2{font-size:clamp(29px,3.1vw,38px);letter-spacing:-.04em;margin:9px 0 5px}
+.customer-greeting p{font-size:14px}
+.customer-columns{grid-template-columns:minmax(0,1.3fr) minmax(310px,.7fr);gap:20px}
+.customer-stack{gap:20px}
+.ride-panel,.customer-panel{padding:25px;border-radius:22px}
+.ride-panel{position:relative;overflow:hidden;border-color:#cbdff5;box-shadow:0 22px 45px -36px #1252ad}
+.ride-panel::before{content:"";position:absolute;inset:0 0 auto;height:5px;background:linear-gradient(90deg,#125fd4,#60b8e2,#0c9866)}
+.ride-title{margin-top:8px}
+.ride-title h2{font-size:clamp(23px,2.5vw,29px);margin-bottom:9px}
+.ride-title .status-pill{border-radius:99px;padding:7px 11px}
+.child-picker{margin:10px 0 18px}
+.child-picker button{border-radius:12px}
+.child-picker button.active{border-color:#125fd4;box-shadow:0 8px 17px -13px #125fd4}
+.ride-confirmed{padding:14px;border:1px solid #d9eafa;border-radius:14px;background:#f0f7ff;color:#31536d;line-height:1.5}
+.customer-actions{gap:11px;margin:18px 0}
+.quick-action{min-height:105px;border:1px solid #d9e8f8;border-radius:16px;transition:transform .18s,box-shadow .18s,background .18s}
+.quick-action:hover{transform:translateY(-2px);box-shadow:0 13px 24px -20px #183b5d}
+.quick-action.track{background:#125fd4;color:#fff;border-color:#125fd4}
+.quick-action.call{background:#e5f7ee;color:#08754f;border-color:#c9e9d8}
+.quick-action.leave{background:#fff6e7;color:#936315;border-color:#f4e1bd}
+.gps-message{padding:14px;border-radius:14px;font-size:13px}
+.customer-panel h2{font-size:19px}
+.customer-panel .section-row>svg{color:#125fd4}
+.customer-panel .summary-row:last-of-type{border-bottom:0}
+.no-school{background:linear-gradient(145deg,#fff,#f4f9ff)}
+.customer-section{max-width:780px}
+.customer-section form{gap:18px}
+.customer-section input,.customer-section select,.customer-section textarea{border-radius:13px;border-color:#cfdeed;background:#fff}
+@media(max-width:900px){.customer-columns{grid-template-columns:1fr}}
+@media(max-width:600px){.customer-home{gap:16px}.customer-greeting{padding:5px 0 0}.customer-greeting h2{font-size:29px}.customer-columns,.customer-stack{gap:15px}.ride-panel,.customer-panel{padding:19px}.ride-title h2{font-size:23px}.customer-actions{gap:7px}.quick-action{min-height:94px;font-size:11px;padding:9px 4px}.quick-action svg{width:22px;height:22px}}
+@media(prefers-reduced-motion:reduce){.quick-action{transition:none}}
+
 

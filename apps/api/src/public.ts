@@ -33,10 +33,10 @@ function safeImageUrl(value: unknown): string | null {
 }
 function safePhone(value: unknown): string | null { return typeof value === 'string' && /^\+[1-9]\d{7,14}$/.test(value) ? value : null; }
 function allowedServices(type: string, services: string[]): string[] {
-  const allowed = type === 'GOODS_PICKUP' ? ['goods'] : ['school', 'wedding', 'party', 'local', 'outstation', 'airport', 'urgent'];
+  const allowed = type === 'GOODS_PICKUP' ? [] : ['school'];
   return services.filter(id => allowed.includes(id));
 }
-publicRouter.get('/services', (_req, res) => res.json(publicServices));
+publicRouter.get('/services', (_req, res) => res.json(publicServices.filter(service => service.id === 'school')));
 publicRouter.post('/nearby-villages',async(req,res)=>{
   res.setHeader('Cache-Control','private, no-store');
   const {latitude,longitude}=req.body??{};
@@ -201,7 +201,7 @@ publicRouter.get('/vehicles', async (_req, res, next) => {
   try {
     const business = await Business.findOne({ key: 'primary' }).select('_id').lean();
     if (!business) return res.json([]);
-    const vehicles = await Vehicle.find({ businessId: business._id, publicVisible: true, active: true }).select('name type seats imageUrl services legalSuitabilityConfirmed documentExpiry').limit(30).lean();
+    const vehicles = await Vehicle.find({ businessId: business._id, publicVisible: true, active: true, services: 'school', type: { $ne: 'GOODS_PICKUP' } }).select('name type seats imageUrl services legalSuitabilityConfirmed documentExpiry').limit(30).lean();
     const today = new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
     const safe: PublicVehicle[] = vehicles.filter(v => v.type !== 'GOODS_PICKUP' || (v.legalSuitabilityConfirmed && (!v.documentExpiry || v.documentExpiry >= today))).map(v => ({ id: String(v._id), name: v.name, type: v.type as PublicVehicle['type'], seats: v.type === 'GOODS_PICKUP' ? null : v.seats ?? null, imageUrl: safeImageUrl(v.imageUrl), services: allowedServices(v.type, v.services) }));
     const rank: Record<PublicVehicle['type'], number> = { PASSENGER_VAN: 0, CAR: 1, GOODS_PICKUP: 2 };
@@ -221,6 +221,7 @@ publicRouter.post('/enquiries', async (req, res, next) => {
   windows.set(ip, bucket && bucket.resetAt > now ? { ...bucket, count: bucket.count + 1 } : { count: 1, resetAt: now + WINDOW_MS });
   const parsed = EnquiryInputSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Please check the enquiry fields.', fields: parsed.error.flatten().fieldErrors } });
+  if (parsed.data.service !== 'school') return res.status(400).json({ error: { code: 'SCHOOL_ONLY', message: 'Only school transport enquiries are available.' } });
   try {
     const business = await Business.findOne({ key: 'primary' }).select('_id').lean();
     if (!business) return res.status(503).json({ error: { code: 'NOT_CONFIGURED', message: 'Enquiries are not configured yet.' } });

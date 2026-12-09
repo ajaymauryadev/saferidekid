@@ -1,4 +1,4 @@
-/* Shared flat visual system for public pages and every protected workspace. */
+/* Shared visual system for public pages and every protected workspace. */
 :root {
   color-scheme: light;
   --design-ink: #172b49;
@@ -8,7 +8,7 @@
   --design-blue: #125bc5;
 }
 
-*, *::before, *::after { box-shadow: none !important; text-shadow: none !important; }
+*, *::before, *::after { text-shadow: none !important; }
 html { scroll-behavior: smooth; }
 body { background: var(--design-canvas); color: var(--design-ink); font-size: 14px; }
 button, input, select, textarea { font: inherit; }
@@ -16,7 +16,7 @@ button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 button:disabled { cursor: not-allowed; }
 h1, h2, h3 { color: var(--design-ink); line-height: 1.18; }
 p { color: var(--design-muted); line-height: 1.55; }
-.card { border: 1px solid var(--design-line); border-radius: 17px; background: #fff; }
+.card { border: 1px solid var(--design-line); border-radius: 17px; background: #fff; box-shadow: 0 8px 30px -24px rgba(20, 37, 68, .4); }
 .button, .btn { border-radius: 10px; font-weight: 750; }
 .button:hover, .btn:hover, .service-card:hover { transform: none; }
 .button.primary { background: var(--design-blue); }

@@ -15,11 +15,25 @@ describe("API foundation", () => {
   it("serves public service definitions and limits JSON size", async () => {
     const services = await request(app).get("/api/public/services");
     expect(services.status).toBe(200);
-    expect(services.body).toHaveLength(6);
+    expect(services.body).toEqual([{ id: 'school', name: 'School transport', summary: expect.any(String) }]);
     const tooLarge = await request(app)
       .post("/api/unknown")
       .send({ data: "x".repeat(33_000) });
     expect(tooLarge.status).toBe(413);
+  });
+  it('closes non-school booking, urgent, driver trip and tracking entry points', async () => {
+    const paths = ['/api/customer/bookings', '/api/owner/bookings', '/api/public/urgent', '/api/owner/urgent', '/api/driver/trips/example', '/api/tracking/booking/example'];
+    for (const path of paths) {
+      const response = await request(app).get(path);
+      expect(response.status).toBe(404);
+      expect(response.body.error.code).toBe('SCHOOL_ONLY');
+    }
+    const payment = await request(app).post('/api/customer/payments').send({ allocations: [{ kind: 'BOOKING_ADVANCE' }] });
+    expect(payment.status).toBe(404);
+    expect(payment.body.error.code).toBe('SCHOOL_ONLY');
+    const goodsVehicle = await request(app).post('/api/owner/ops/vehicles').send({ type: 'GOODS_PICKUP', services: ['goods'] });
+    expect(goodsVehicle.status).toBe(404);
+    expect(goodsVehicle.body.error.code).toBe('SCHOOL_ONLY');
   });
   it("allows only the configured browser origin", async () => {
     const allowed = await request(app)

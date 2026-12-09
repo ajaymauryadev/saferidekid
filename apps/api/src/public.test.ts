@@ -122,7 +122,7 @@ describe('public data and enquiries', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ name: 'SafeRide', contactName: null, tagline: null, phone: '+919876543210', email: null, whatsapp: null, serviceArea: 'Test district', businessHours: null, logoUrl: null, serviceAreas: [], homepageHeadline: '', homepageDescription: '' });
   });
-  it('filters private fleet records and fields, including goods suitability', async () => {
+  it('publishes only school vehicles and safe public fields', async () => {
     await Vehicle.create([
       { businessId, name: 'Passenger van', type: 'PASSENGER_VAN', seats: 7, services: ['school', 'local', 'goods'], publicVisible: true, registration: 'PRIVATE-REG', driverId: new mongoose.Types.ObjectId(), privateNotes: 'PRIVATE_NOTE', imageUrl: 'javascript:alert(1)' },
       { businessId, name: 'Goods pickup', type: 'GOODS_PICKUP', services: ['goods', 'school'], publicVisible: true, legalSuitabilityConfirmed: true },
@@ -132,18 +132,19 @@ describe('public data and enquiries', () => {
     ]);
     const response = await request(app).get('/api/public/vehicles');
     expect(response.status).toBe(200);
-    expect(response.body).toHaveLength(2);
+    expect(response.body).toHaveLength(1);
     const passenger = response.body.find((v: {name:string}) => v.name === 'Passenger van');
-    const goods = response.body.find((v: {name:string}) => v.name === 'Goods pickup');
-    expect(passenger.services).toEqual(['school', 'local']);
+    expect(passenger.services).toEqual(['school']);
     expect(passenger.imageUrl).toBeNull();
-    expect(goods.services).toEqual(['goods']);
-    expect(goods.seats).toBeNull();
+    expect(response.body.some((v: {name:string}) => v.name === 'Goods pickup')).toBe(false);
     expect(JSON.stringify(response.body)).not.toMatch(/registration|driverId|routeIds|privateNotes|PRIVATE/);
   });
   it('validates, persists and scopes enquiries without a public owner read route', async () => {
     const bad = await request(app).post('/api/public/enquiries').send({ name: 'A', phone: 'bad', service: 'school', message: 'short' });
     expect(bad.status).toBe(400);
+    const otherTrip = await request(app).post('/api/public/enquiries').send({ name: 'A Customer', phone: '+91 98765 43210', service: 'local', message: 'Please arrange a private trip.' });
+    expect(otherTrip.status).toBe(400);
+    expect(otherTrip.body.error.code).toBe('SCHOOL_ONLY');
     const created = await request(app).post('/api/public/enquiries').send({ name: 'A Customer', phone: '+91 98765 43210', service: 'school', message: 'Please tell me about a school route.' });
     expect(created.status).toBe(201);
     expect(created.body.status).toBe('RECEIVED');
@@ -161,7 +162,7 @@ describe('public data and enquiries', () => {
     expect(prematureOwnerRead.status).toBe(401);
   });
   it('limits repeat enquiries from the same phone', async () => {
-    const payload = { name: 'Repeat Customer', phone: '+12025550199', service: 'local', message: 'I would like to ask about a family journey.' };
+    const payload = { name: 'Repeat Customer', phone: '+12025550199', service: 'school', message: 'I would like to ask about the school route.' };
     for (let i=0;i<3;i++) expect((await request(app).post('/api/public/enquiries').send(payload)).status).toBe(201);
     const limited = await request(app).post('/api/public/enquiries').send(payload);
     expect(limited.status).toBe(429);

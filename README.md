@@ -2,11 +2,11 @@
 
 Deployment preparation and release status: [deployment guide](docs/DEPLOYMENT_GUIDE.md), [operations runbook](docs/OPERATIONS_RUNBOOK.md), and [production readiness checklist](docs/PRODUCTION_READINESS_CHECKLIST.md). The release decision is **NOT VERIFIED**.
 
-SafeRide is a React/Express/MongoDB app for one transport operator. The root HTML simulation is a **read-only design reference**; its demo users, GPS, fees and payments are not used by the React app. Customer accounts, school enrollment, fleet and route scheduling are implemented.
+SafeRide Kids is a React/Express/MongoDB app focused on school transport and child tracking for one operator. Authorized parents see driver-confirmed boarding and drop events and consented vehicle GPS with freshness information. Customer accounts, school enrollment, fleet and route scheduling are implemented.
 
 Map provider setup, verified rural place migration, usage terms, and coverage evidence are documented in [MAP_COVERAGE_AND_OPERATIONS_2026-12-09.md](MAP_COVERAGE_AND_OPERATIONS_2026-12-09.md). After configuring the primary business and MongoDB, run `npx tsx apps/api/src/seed-map-places.ts` to install the reviewed place records without overwriting owner edits.
 
-School transport includes student tracking and driver-confirmed events, enrollment, routes and seats, monthly fees with owner verification, daily driver duties, owner operations, and reports. Private booking, eligible goods requests and urgent assistance are also available. Use the readiness checklist before live operations.
+The current product scope includes school enrollment, children, routes and seats, leave, school runs, driver-confirmed events, tracking, monthly fees with owner verification, school notices and reports. Non-school bookings, goods requests and urgent transport are disabled in the public site, workspaces and API. Existing historical records remain stored. Use the readiness checklist before live operations.
 
 ## Start
 

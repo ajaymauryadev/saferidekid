@@ -1,5 +1,7 @@
 # SafeRide Kids — final updated requirements
 
+**Current scope update — 9 December 2026:** The product now focuses on school transport and children’s tracking. Keep the school-related workflows (enrollment, children, routes, runs, leave, authorized GPS, fees, notices and school reports). Hide and disable general/private bookings, goods requests and urgent transport for now. The broader booking requirements below are historical and do not authorize re-enabling those flows. Preserve existing records and source code.
+
 **Authority:** user's 16 November 2026 audit request, then root `AGENTS.md` stack/security invariants. The older master prompt pack, Premium UI/UX Blueprint and HTML are historical/visual references where they disagree. The HTML is read only and never supplies live identities, money, location or fares.
 
 ## Product and scope

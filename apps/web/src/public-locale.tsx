@@ -5,7 +5,7 @@ const Locale=createContext<{language:Language;setLanguage:(value:Language)=>void
 export function PublicLocale({children}:{children:ReactNode}){
  const [language,setLanguageState]=useState<Language>(()=>{try{return localStorage.getItem('saferide-public-language')==='en'?'en':'hi';}catch{return 'hi';}});
  const setLanguage=(value:Language)=>{setLanguageState(value);try{localStorage.setItem('saferide-public-language',value);}catch{/* Local storage may be disabled. */}};
- useEffect(()=>{document.documentElement.lang=language;document.documentElement.dir='ltr';document.title=language==='hi'?'सेफ़राइड — स्कूल परिवहन और यात्रा':'SafeRide — School Transport & Journeys';document.querySelector('meta[name="description"]')?.setAttribute('content',language==='hi'?'स्कूल परिवहन, छात्र यात्रा और अभिभावक अपडेट':'School transport, student journeys and parent updates');},[language]);
+ useEffect(()=>{document.documentElement.lang=language;document.documentElement.dir='ltr';document.title=language==='hi'?'सेफ़राइड किड्स — स्कूल परिवहन और यात्रा':'SafeRide Kids — School Transport & Child Tracking';document.querySelector('meta[name="description"]')?.setAttribute('content',language==='hi'?'स्कूल परिवहन, छात्र यात्रा और अभिभावक अपडेट':'School transport, student journeys and parent updates');},[language]);
  return <Locale.Provider value={{language,setLanguage}}>{children}</Locale.Provider>;
 }
 export const usePublicLocale=()=>useContext(Locale);
