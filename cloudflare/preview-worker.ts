@@ -40,7 +40,9 @@ export default {
     if (path.startsWith('/api/')) {
       const response = await env.API.getByName('primary-v2').fetch(request);
       const result = new Response(response.body, response);
-      result.headers.set('Cache-Control', 'private, no-store');
+      result.headers.set('Cache-Control', request.method === 'GET' && path === '/api/public/places'
+        ? 'public, max-age=60'
+        : 'private, no-store');
       return result;
     }
     if (path.startsWith('/socket.io/')) {
