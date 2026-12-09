@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import type {PickupFix} from './pickup-location';
+import {classifyPickup,type FixQuality} from './pickup-location';
 
 declare const __APP_BUILD_ID__: string;
 type Point={latitude:number;longitude:number};
@@ -9,7 +9,7 @@ export function GpsDiagnostics({selected,center,marker,source,reverseStatus,addr
   selected:Point|null;center:Point|null;marker:Point|null;source:string;reverseStatus:string;address:string;draftRestored:boolean;clearDraft:()=>void;
 }) {
   const [permission,setPermission]=useState('Unknown');
-  const [raw,setRaw]=useState<PickupFix|null>(null);
+  const [raw,setRaw]=useState<(Point & {accuracy:number;timestamp:number;source:'GPS';quality:FixQuality})|null>(null);
   const [rawStatus,setRawStatus]=useState('Not requested');
   useEffect(()=>{
     let active=true;
@@ -26,7 +26,7 @@ export function GpsDiagnostics({selected,center,marker,source,reverseStatus,addr
     if(!navigator.geolocation){setRawStatus('Geolocation unavailable');return;}
     setRawStatus('Requesting');
     navigator.geolocation.getCurrentPosition(position=>{
-      setRaw({latitude:position.coords.latitude,longitude:position.coords.longitude,accuracy:position.coords.accuracy,timestamp:position.timestamp});
+      setRaw({source:'GPS',quality:classifyPickup(position),latitude:position.coords.latitude,longitude:position.coords.longitude,accuracy:position.coords.accuracy,timestamp:position.timestamp});
       setRawStatus('Received');
     },error=>setRawStatus(`Error ${error.code}: ${error.message}`),{enableHighAccuracy:true,maximumAge:0,timeout:12000});
   }

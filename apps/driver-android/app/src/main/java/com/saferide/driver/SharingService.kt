@@ -123,12 +123,13 @@ class SharingService : Service() {
             callback = object : LocationCallback() {
                 override fun onLocationResult(result: LocationResult) {
                     result.locations.forEach { location ->
-                        if (!location.hasAccuracy() || !location.latitude.isFinite() || !location.longitude.isFinite()) return@forEach
+                        if (!location.hasAccuracy() || !location.accuracy.isFinite() || location.accuracy < 0 || !location.latitude.isFinite() || !location.longitude.isFinite()) return@forEach
                         if (location.time > System.currentTimeMillis() + 1_000 || System.currentTimeMillis() - location.time > 60_000) return@forEach
-                        accuracyText = "±${location.accuracy.toInt()} m"
-                        buffer.offer(Observation(location.latitude, location.longitude, location.accuracy.toDouble(),
+                        val observation = Observation(location.latitude, location.longitude, location.accuracy.toDouble(),
                             location.time, if (location.hasBearing()) location.bearing.toDouble() else null,
-                            if (location.hasSpeed()) location.speed.toDouble() else null))
+                            if (location.hasSpeed()) location.speed.toDouble() else null)
+                        accuracyText = "${observation.quality} · ±${location.accuracy.toInt()} m"
+                        buffer.offer(observation)
                     }
                     sendNewest()
                 }

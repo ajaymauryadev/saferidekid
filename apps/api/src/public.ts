@@ -5,13 +5,16 @@ import { Business, Enquiry, Vehicle } from './models.js';
 import { User } from './auth-models.js';
 import { deliver } from './notifications.js';
 import { sendEnquiryEmail } from './enquiry-email.js';
+import {MapPlace} from './map-places.js';
 
 export const publicRouter = Router();
 const windows = new Map<string, { count: number; resetAt: number }>();
 const WINDOW_MS = 15 * 60_000;
-const reverseCache = new Map<string, { address: string; expiresAt: number }>();
+type AddressDetails={village?:string;locality?:string;district?:string;state?:string};
+const reverseCache = new Map<string, { address: string;details:AddressDetails; expiresAt: number }>();
 let lastReverseRequestAt = 0;
-const placeCache = new Map<string, { latitude: number; longitude: number; label: string; expiresAt: number }>();
+type PlaceResult={latitude:number;longitude:number;label:string;attribution:string};
+const placeCache=new Map<string,{results:PlaceResult[];expiresAt:number}>();
 let lastPlaceRequestAt = 0;
 
 function dbReady() { return mongoose.connection.readyState === 1; }
@@ -33,31 +36,57 @@ publicRouter.get('/place-search', async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-store');
   const query = typeof req.query.q === 'string' ? req.query.q.trim().replace(/\s+/g, ' ') : '';
   if (query.length < 3 || query.length > 120) return res.status(400).json({ error: { code: 'INVALID_PLACE', message: 'Enter a village, road, or PIN code.' } });
-  const cacheKey = query.toLocaleLowerCase('en');
-  const cached = placeCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) return res.json({ latitude: cached.latitude, longitude: cached.longitude, label: cached.label, attribution: '© OpenStreetMap contributors' });
-  if (Date.now() - lastPlaceRequestAt < 1200) return res.status(429).json({ error: { code: 'LOOKUP_BUSY', message: 'Place search is busy. Try again shortly.' } });
+  const normalized=query.toLocaleLowerCase('en');
+  const cacheKey=JSON.stringify([normalized,req.query.scope==='wide']);
+  const local:PlaceResult[]=[];
+  if(dbReady()){
+    const business=await Business.findOne({key:'primary'}).select('_id').lean();
+    const tokens=query.split(/[\s,]+/).filter(Boolean);
+    if(business && tokens.length){
+      const filters=tokens.map(token=>{
+        const pattern=new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'i');
+        return {$or:['name','hindiName','alternativeNames','district','state','postalCode'].map(field=>({[field]:pattern}))};
+      });
+      const places=await MapPlace.find({businessId:business._id,verificationStatus:'VERIFIED',$and:filters}).sort({name:1,district:1}).limit(100).lean();
+      const exact=(place:typeof places[number])=>Number([place.name,place.hindiName,...place.alternativeNames].some(name=>name?.toLowerCase()===normalized));
+      for(const place of places.sort((a,b)=>exact(b)-exact(a)).slice(0,10)){
+        local.push({latitude:place.latitude,longitude:place.longitude,label:[place.name,place.hindiName,place.district,place.state,place.postalCode].filter(Boolean).join(', '),attribution:place.source});
+      }
+    }
+  }
+  const combine=(external:PlaceResult[])=>req.query.scope==='wide'?[...external,...local]:[...local,...external];
+  const cached=placeCache.get(cacheKey);
+  if(cached && cached.expiresAt>Date.now())return res.json(combine(cached.results));
+  if(!process.env.PLACE_SEARCH_URL && (process.env.NODE_ENV==='production'||local.length))return res.json(local);
+  if(Date.now()-lastPlaceRequestAt<1200)return local.length?res.json(local):res.sendStatus(429);
   lastPlaceRequestAt = Date.now();
   try {
     const url = new URL(process.env.PLACE_SEARCH_URL || 'https://photon.komoot.io/api/');
     if (url.protocol !== 'https:') throw new Error('HTTPS required');
     url.searchParams.set('q', query);
-    url.searchParams.set('limit', '1');
+    url.searchParams.set('limit', '10');
+    const lat=process.env.SERVICE_AREA_LATITUDE,lon=process.env.SERVICE_AREA_LONGITUDE;
+    if(req.query.scope!=='wide' && lat?.trim() && lon?.trim() && Math.abs(Number(lat))<=90 && Math.abs(Number(lon))<=180){
+      url.searchParams.set('lat',lat);url.searchParams.set('lon',lon);
+    }
     const response = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'SafeRide/0.1 (manual booking map search)' }, signal: AbortSignal.timeout(6000) });
     if (!response.ok) throw new Error('Provider unavailable');
     const data: unknown = await response.json();
     const features = typeof data === 'object' && data !== null && 'features' in data && Array.isArray(data.features) ? data.features : [];
-    const first: unknown = features[0];
-    if (typeof first !== 'object' || first === null || !('geometry' in first) || typeof first.geometry !== 'object' || first.geometry === null || !('coordinates' in first.geometry) || !Array.isArray(first.geometry.coordinates)) return res.status(404).json({ error: { code: 'PLACE_NOT_FOUND', message: 'No mapped place found. Try a nearby town or PIN code.' } });
-    const [longitude, latitude] = first.geometry.coordinates;
-    if (typeof latitude !== 'number' || typeof longitude !== 'number' || !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) throw new Error('Invalid provider point');
-    const properties = 'properties' in first && typeof first.properties === 'object' && first.properties !== null ? first.properties as Record<string, unknown> : {};
-    const label = [properties.name, properties.city, properties.county, properties.state, properties.country].filter((part): part is string => typeof part === 'string' && part.trim().length > 0).join(', ').slice(0, 250) || query;
-    const result = { latitude, longitude, label, expiresAt: Date.now() + 24 * 60 * 60_000 };
-    if (placeCache.size >= 500) placeCache.delete(placeCache.keys().next().value!);
-    placeCache.set(cacheKey, result);
-    return res.json({ latitude, longitude, label, attribution: '© OpenStreetMap contributors' });
-  } catch { return res.status(503).json({ error: { code: 'LOOKUP_UNAVAILABLE', message: 'Map search is unavailable. Use the typed address or zoom manually.' } }); }
+    const results:PlaceResult[]=[];
+    for(const feature of features.slice(0,10)){
+      const coords=feature?.geometry?.coordinates;
+      if(!Array.isArray(coords))continue;
+      const [longitude,latitude]=coords;
+      if(!Number.isFinite(latitude)||!Number.isFinite(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180)continue;
+      const props=feature.properties??{};
+      const label=[props.name,props.street,props.district,props.city,props.county,props.state,props.postcode,props.country].filter(value=>typeof value==='string'&&value.trim()).join(', ').slice(0,250);
+      if(label)results.push({latitude,longitude,label,attribution:'© OpenStreetMap contributors'});
+    }
+    if(placeCache.size>=500)placeCache.delete(placeCache.keys().next().value!);
+    placeCache.set(cacheKey,{results,expiresAt:Date.now()+86400000});
+    return res.json(combine(results));
+  } catch { if(local.length)return res.json(local); return res.status(503).json({ error: { code: 'LOOKUP_UNAVAILABLE', message: 'Map search is unavailable. Use the typed address or zoom manually.' } }); }
 });
 publicRouter.post('/reverse-location', async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -72,7 +101,7 @@ publicRouter.post('/reverse-location', async (req, res) => {
   catch { return res.status(503).json({ error: { code: 'LOOKUP_UNAVAILABLE', message: 'Address lookup is unavailable. Enter a landmark.' } }); }
   const key = `${latitude.toFixed(5)},${longitude.toFixed(5)}`;
   const cached = reverseCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return res.json({ address: cached.address });
+  if (cached && cached.expiresAt > Date.now()) return res.json({ address: cached.address,...cached.details });
   if (Date.now() - lastReverseRequestAt < 1100) return res.status(429).json({ error: { code: 'LOOKUP_BUSY', message: 'Address lookup is busy. Enter a landmark or try the pin again.' } });
   lastReverseRequestAt = Date.now();
   try {
@@ -82,11 +111,15 @@ publicRouter.post('/reverse-location', async (req, res) => {
     const response = await fetch(url, { headers: { 'User-Agent': 'SafeRide/0.1 (pickup address lookup)', Accept: 'application/json', ...(process.env.REVERSE_GEOCODER_API_KEY ? { Authorization: `Bearer ${process.env.REVERSE_GEOCODER_API_KEY}` } : {}) }, signal: AbortSignal.timeout(6000) });
     if (!response.ok) return res.status(503).json({ error: { code: 'LOOKUP_UNAVAILABLE', message: 'Address lookup is unavailable. Enter a landmark.' } });
     const result: unknown = await response.json();
-    const address = typeof result === 'object' && result !== null && 'display_name' in result && typeof result.display_name === 'string' ? result.display_name.trim().slice(0, 250) : '';
+    const fields=typeof result==='object'&&result && 'address' in result && typeof result.address==='object'&&result.address?result.address as Record<string,unknown>:{};
+    const part=(...keys:string[])=>keys.map(key=>fields[key]).find((value):value is string=>typeof value==='string'&&!!value.trim());
+    const details={village:part('village','hamlet'),locality:part('neighbourhood','suburb','town','city'),district:part('state_district','county'),state:part('state')};
+    const display = typeof result === 'object' && result !== null && 'display_name' in result && typeof result.display_name === 'string' ? result.display_name.trim().slice(0, 250) : '';
+    const address=display||Object.values(details).filter(Boolean).join(', ').slice(0,250);
     if (!address) return res.status(404).json({ error: { code: 'ADDRESS_NOT_FOUND', message: 'No mapped address was found. Enter a landmark.' } });
     if (reverseCache.size >= 1000) reverseCache.delete(reverseCache.keys().next().value!);
-    reverseCache.set(key, { address, expiresAt: Date.now() + 24 * 60 * 60_000 });
-    return res.json({ address });
+    reverseCache.set(key, { address,details, expiresAt: Date.now() + 24 * 60 * 60_000 });
+    return res.json({ address,...details });
   } catch {
     return res.status(503).json({ error: { code: 'LOOKUP_UNAVAILABLE', message: 'Address lookup is unavailable. Enter a landmark.' } });
   }

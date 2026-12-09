@@ -5,7 +5,6 @@ import {MapPin} from 'lucide-react';
 import {Link,useLocation} from 'react-router-dom';
 import {customerApi,trackingApi} from './store';
 import {LoadingSkeleton,NoticeCard} from './components';
-import 'leaflet/dist/leaflet.css';
 import './tracking.css';
 import {formatWhen,usePublicLocale} from './public-locale';
 import {DriverTrackingController,type TrackingTransport,type TrackingView} from './driver-tracking-controller';

@@ -158,5 +158,14 @@ export type OwnerOverview=z.infer<typeof OwnerOverviewSchema>;
 export const OwnerCustomerSchema=z.object({id:z.string(),name:z.string(),mobile:z.string(),email:z.string().nullable(),status:z.string(),activeStudents:z.number(),activeSubscriptions:z.number(),bookings:z.number(),schoolOutstandingPaise:z.number(),bookingOutstandingPaise:z.number()});
 export type OwnerCustomer=z.infer<typeof OwnerCustomerSchema>;
 export const OwnerCustomerPageSchema=z.object({items:z.array(OwnerCustomerSchema),page:z.number(),limit:z.number(),total:z.number()});
+export const MapPlaceInputSchema=z.object({name:z.string().trim().min(2).max(120),hindiName:z.string().trim().max(120).optional(),alternativeNames:z.array(z.string().trim().min(2).max(120)).max(12).default([]),district:z.string().trim().min(2).max(120),state:z.string().trim().min(2).max(120),postalCode:z.string().regex(/^\d{6}$/).optional(),latitude:z.number().finite().min(-90).max(90),longitude:z.number().finite().min(-180).max(180),category:z.enum(['VILLAGE','TOWN','SCHOOL','PICKUP_STOP','LANDMARK']),source:z.string().trim().min(5).max(500),verificationStatus:z.enum(['PENDING','VERIFIED']).default('PENDING'),reason:z.string().trim().min(5).max(300)}).strict();
+export type MapPlaceInput=z.infer<typeof MapPlaceInputSchema>;
 
 
+
+export const PlaceSearchResultSchema=z.object({
+  latitude:z.number().min(-90).max(90), longitude:z.number().min(-180).max(180),
+  label:z.string().min(1), attribution:z.string()
+});
+export const PlaceSearchResultsSchema=z.array(PlaceSearchResultSchema);
+export type PlaceSearchResult=z.infer<typeof PlaceSearchResultSchema>;

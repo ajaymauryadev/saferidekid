@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { createApp } from './app.js';
 import { Business, Enquiry, Vehicle, findOwnerEnquiries } from './models.js';
+import {MapPlace} from './map-places.js';
 
 const app = createApp('http://localhost:5173');
 let mongo: MongoMemoryServer;
@@ -17,6 +18,12 @@ beforeAll(async () => {
 afterAll(async () => { await mongoose.disconnect(); await mongo.stop(); });
 
 describe('public data and enquiries', () => {
+  it('shows only verified business places and uses them in search', async()=>{
+    const verified=await MapPlace.create({businessId,name:'Test Village',district:'Lakhimpur Kheri',state:'Uttar Pradesh',latitude:28.25,longitude:80.85,category:'VILLAGE',source:'Field survey record',verificationStatus:'VERIFIED',verifiedAt:new Date()});
+    const duplicate=await MapPlace.create({...verified.toObject(),_id:new mongoose.Types.ObjectId(),district:"Sitapur",latitude:27.5});
+    const pending=await MapPlace.create({businessId,name:'Pending Village',district:'Lakhimpur Kheri',state:'Uttar Pradesh',latitude:28.26,longitude:80.86,category:'VILLAGE',source:'Unreviewed note',verificationStatus:'PENDING'});
+    try{const list=await request(app).get('/api/public/places');expect(list.status).toBe(200);expect(list.body.map((x:{name:string})=>x.name)).toContain('Test Village');expect(list.body.map((x:{name:string})=>x.name)).not.toContain('Pending Village');const search=await request(app).get('/api/public/place-search?q=Test%20Village');expect(search.body).toHaveLength(2);expect(search.body[1].label).toContain('Sitapur');expect(search.body[0].latitude).toBe(28.25);expect(search.body[0].longitude).toBe(80.85);const protectedList=await request(app).get('/api/owner/maps/places');expect(protectedList.status).toBe(401);}finally{await MapPlace.deleteMany({_id:{$in:[verified._id,pending._id,duplicate._id]}});}
+  });
   it('finds a browsing center without confirming a pickup point', async () => {
     const oldFetch=globalThis.fetch;
     const provider=vi.fn().mockResolvedValue({ok:true,json:async()=>({features:[{geometry:{coordinates:[80.9462,26.8467]},properties:{name:'Lucknow',state:'Uttar Pradesh',country:'India'}}]})});
@@ -25,7 +32,7 @@ describe('public data and enquiries', () => {
       expect((await request(app).get('/api/public/place-search?q=ab')).status).toBe(400);
       const found=await request(app).get('/api/public/place-search?q=Lucknow');
       expect(found.status).toBe(200);
-      expect(found.body).toEqual({latitude:26.8467,longitude:80.9462,label:'Lucknow, Uttar Pradesh, India',attribution:'© OpenStreetMap contributors'});
+      expect(found.body).toEqual([{latitude:26.8467,longitude:80.9462,label:'Lucknow, Uttar Pradesh, India',attribution:'© OpenStreetMap contributors'}]);
       expect(found.body).not.toHaveProperty('confirmed');
       const url=new URL(provider.mock.calls[0][0]);
       expect(url.searchParams.get('q')).toBe('Lucknow');

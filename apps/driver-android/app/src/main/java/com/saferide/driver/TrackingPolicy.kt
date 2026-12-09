@@ -5,7 +5,16 @@ import java.util.UUID
 data class Observation(
     val latitude: Double, val longitude: Double, val accuracy: Double, val observedAtMs: Long,
     val heading: Double?, val speed: Double?, val requestId: String = UUID.randomUUID().toString()
-)
+) {
+    val source = "ANDROID_FUSED"
+    val quality get() = when {
+        accuracy <= 20 -> "High"
+        accuracy <= 50 -> "Good"
+        accuracy <= 100 -> "Usable"
+        accuracy <= 500 -> "Approximate"
+        else -> "Poor"
+    }
+}
 
 /** One pending reading, replaced by a newer reading. No historical backlog survives process death. */
 class LatestObservationBuffer(private val maxAgeMs: Long = 60_000) {

@@ -16,7 +16,7 @@ afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
 
 describe('bounded pickup acquisition',()=>{
   it('classifies configurable accuracy bands and rejects invalid or stale positions',()=>{
-    expect([50,51,100,101,1000,1001].map(n=>classifyPickup(fix(n)))).toEqual(['preferred','usable','usable','approximate','approximate','unsuitable']);
+    expect([20,50,51,100,101,500,501].map(n=>classifyPickup(fix(n)))).toEqual(['high','good','usable','usable','approximate','approximate','unsuitable']);
     expect(classifyPickup(fix(20,91))).toBe('invalid');
     expect(classifyPickup(fix(20,26,now-16000))).toBe('invalid');
     expect(classifyPickup(fix(20,26,now+5000))).toBe('invalid');
@@ -25,22 +25,22 @@ describe('bounded pickup acquisition',()=>{
     const geo=fakeGeo(),results:AcquisitionResult[]=[];
     startPickupAcquisition(result=>results.push(result),{geolocation:geo.geolocation,secureContext:true});
     geo.emit(fix(450,27));geo.emit(fix(80,28));expect(results).toEqual([]);
-    geo.emit(fix(40,29));expect(results).toEqual([{kind:'fix',fix:{latitude:29,longitude:80.8997,accuracy:40,timestamp:now},quality:'preferred'}]);
+    geo.emit(fix(40,29));expect(results).toEqual([{kind:'fix',fix:{latitude:29,longitude:80.8997,accuracy:40,timestamp:now,source:'GPS',quality:'good'},quality:'good'}]);
     expect(geo.clearWatch).toHaveBeenCalledWith(7);
     geo.emit(fix(10,30));expect(results).toHaveLength(1);
   });
-  it('chooses the best still-fresh observation at deadline and discards an older precise one',()=>{
+  it('returns a usable observation before it can expire',()=>{
     const geo=fakeGeo(),results:AcquisitionResult[]=[];
     startPickupAcquisition(result=>results.push(result),{geolocation:geo.geolocation,secureContext:true});
     geo.emit(fix(80,27));vi.advanceTimersByTime(20000);geo.emit(fix(300,28));vi.advanceTimersByTime(8000);
-    expect(results).toEqual([{kind:'fix',fix:{latitude:28,longitude:80.8997,accuracy:300,timestamp:now+20000},quality:'approximate'}]);
+    expect(results).toEqual([{kind:'fix',fix:{latitude:27,longitude:80.8997,accuracy:80,timestamp:now,source:'GPS',quality:'usable'},quality:'usable'}]);
   });
   it('does not reuse coordinates between successive sessions or after cancellation',()=>{
     const a=fakeGeo(),b=fakeGeo(),results:AcquisitionResult[]=[];
     const cancel=startPickupAcquisition(result=>results.push(result),{geolocation:a.geolocation,secureContext:true});
     a.emit(fix(70,27));cancel();a.emit(fix(30,28));
     startPickupAcquisition(result=>results.push(result),{geolocation:b.geolocation,secureContext:true});
-    b.emit(fix(35,29));expect(results).toEqual([{kind:'fix',fix:{latitude:29,longitude:80.8997,accuracy:35,timestamp:now},quality:'preferred'}]);
+    b.emit(fix(35,29));expect(results).toEqual([{kind:'fix',fix:{latitude:29,longitude:80.8997,accuracy:35,timestamp:now,source:'GPS',quality:'good'},quality:'good'}]);
   });
   it('separates denied, timeout, unavailable, unsuitable, insecure and unsupported outcomes',async()=>{
     const results:AcquisitionResult[]=[];

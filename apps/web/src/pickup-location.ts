@@ -1,16 +1,17 @@
 import {useEffect,useRef,useState} from 'react';
 
-export type PickupFix={latitude:number;longitude:number;accuracy:number;timestamp:number};
-export type FixQuality='preferred'|'usable'|'approximate'|'unsuitable'|'invalid';
+export type PickupFix={latitude:number;longitude:number;accuracy:number;timestamp:number;source:'GPS';quality:Exclude<FixQuality,'invalid'|'unsuitable'>};
+export type FixQuality='high'|'good'|'usable'|'approximate'|'unsuitable'|'invalid';
 export type AcquisitionResult={kind:'fix';fix:PickupFix;quality:Exclude<FixQuality,'invalid'|'unsuitable'>}|{kind:'error';reason:'denied'|'timeout'|'unavailable'|'unsupported'|'insecure'|'unsuitable'};
-export type AcquisitionThresholds={preferred:number;usable:number;approximate:number;freshMs:number;durationMs:number};
-export const pickupThresholds:AcquisitionThresholds={preferred:50,usable:100,approximate:1000,freshMs:15000,durationMs:28000};
+export type AcquisitionThresholds={high:number;preferred:number;usable:number;approximate:number;freshMs:number;durationMs:number};
+export const pickupThresholds:AcquisitionThresholds={high:20,preferred:50,usable:100,approximate:500,freshMs:15000,durationMs:28000};
 export const pickupOptions:PositionOptions={enableHighAccuracy:true,maximumAge:0,timeout:12000};
 
 export function classifyPickup(position:{coords:Pick<GeolocationCoordinates,'latitude'|'longitude'|'accuracy'>;timestamp:number},now=Date.now(),limits=pickupThresholds):FixQuality {
   const {latitude,longitude,accuracy}=position.coords,age=now-position.timestamp;
   if(![latitude,longitude,accuracy,age].every(Number.isFinite)||Math.abs(latitude)>90||Math.abs(longitude)>180||accuracy<0||age< -1000||age>limits.freshMs)return 'invalid';
-  if(accuracy<=limits.preferred)return 'preferred';
+  if(accuracy<=limits.high)return 'high';
+  if(accuracy<=limits.preferred)return 'good';
   if(accuracy<=limits.usable)return 'usable';
   if(accuracy<=limits.approximate)return 'approximate';
   return 'unsuitable';
@@ -20,10 +21,10 @@ export function startPickupAcquisition(onResult:(result:AcquisitionResult)=>void
   const geo=options.geolocation??(typeof navigator==='undefined'?undefined:navigator.geolocation);
   const secure=options.secureContext??(typeof window!=='undefined'&&window.isSecureContext);
   const limits=options.limits??pickupThresholds,now=options.now??Date.now;
-  let active=true,watchId:number|undefined,timer:ReturnType<typeof setTimeout>|undefined;
+  let active=true,watchId:number|undefined,refinement:ReturnType<typeof setTimeout>|undefined,timer:ReturnType<typeof setTimeout>|undefined;
   const observations:PickupFix[]=[];
   let denied=false,timedOut=false,unavailable=false,unsuitable=false;
-  const cancel=()=>{active=false;if(timer!==undefined)clearTimeout(timer);if(watchId!==undefined)geo?.clearWatch(watchId);};
+  const cancel=()=>{active=false;clearTimeout(refinement);if(timer!==undefined)clearTimeout(timer);if(watchId!==undefined)geo?.clearWatch(watchId);};
   const finish=()=>{
     if(!active)return;
     const best=observations.filter(fix=>classifyPickup({coords:fix,timestamp:fix.timestamp},now(),limits)!=='invalid').sort((a,b)=>a.accuracy-b.accuracy||b.timestamp-a.timestamp)[0];
@@ -42,9 +43,14 @@ export function startPickupAcquisition(onResult:(result:AcquisitionResult)=>void
       if(quality==='invalid')return;
       if(quality==='unsuitable'){unsuitable=true;return;}
       const {latitude,longitude,accuracy}=position.coords;
-      observations.push({latitude,longitude,accuracy,timestamp:position.timestamp});
+      observations.push({latitude,longitude,accuracy,timestamp:position.timestamp,source:'GPS',quality});
       if(observations.length>30)observations.shift();
-      if(quality==='preferred')finish();
+      if(quality==='high'||quality==='good'){finish();return;}
+      if(refinement===undefined){
+        const remaining=limits.freshMs-(now()-position.timestamp);
+        if(remaining<=1000){finish();return;}
+        refinement=setTimeout(finish,Math.min(2500,remaining-1000));
+      }
     },error=>{
       if(!active)return;
       if(error.code===1){denied=true;finish();}
@@ -63,9 +69,10 @@ const messages={
 
 export function usePickupLookup(hi:boolean,select:(point:PickupFix|null)=>void,onAddressFound?:(address:string)=>void) {
   const version=useRef(0),session=useRef<(()=>void)|null>(null);
+  const reverseAbort=useRef<AbortController|null>(null);
   const [message,setMessage]=useState(''),[suggestion,setSuggestion]=useState(''),[addressMessage,setAddressMessage]=useState(''),[reverseStatus,setReverseStatus]=useState('Not requested'),[locating,setLocating]=useState(false);
-  function cancel(){version.current++;session.current?.();session.current=null;setLocating(false);setMessage('');setSuggestion('');setAddressMessage('');setReverseStatus('Not requested');}
-  useEffect(()=>()=>{version.current++;session.current?.();session.current=null;},[]);
+  function cancel(){version.current++;session.current?.();session.current=null;reverseAbort.current?.abort();reverseAbort.current=null;setLocating(false);setMessage('');setSuggestion('');setAddressMessage('');setReverseStatus('Not requested');}
+  useEffect(()=>()=>{version.current++;session.current?.();session.current=null;reverseAbort.current?.abort();},[]);
   useEffect(()=>{cancel();},[hi]);
   function locate(){
     cancel();select(null);
@@ -77,12 +84,13 @@ export function usePickupLookup(hi:boolean,select:(point:PickupFix|null)=>void,o
       if(result.kind==='error'){setMessage(messages[hi?'hi':'en'][result.reason]);return;}
       const {fix,quality}=result,radius=`±${Math.round(fix.accuracy)} m`;
       select(fix);
-      setMessage(quality==='approximate'?(hi?`लोकेशन अनुमानित है (${radius}); सटीक अनुमति जाँचें और नक्शे/पते से पुष्टि करें।`:`Location is approximate (${radius}); check precise permission and confirm against the map/address.`):(hi?`GPS जगह मिली (${radius})। नक्शे और पते से पुष्टि करें।`:`GPS location found (${radius}). Confirm against the map and address.`));
+      setMessage(new Date(fix.timestamp).toLocaleTimeString()+' · '+((quality==='approximate'||quality==='usable')?(hi?`लोकेशन अनुमानित है (${radius}); सटीक अनुमति जाँचें और नक्शे/पते से पुष्टि करें।`:`Location is approximate (${radius}); check precise permission and confirm against the map/address.`):(hi?`GPS जगह मिली (${radius})। नक्शे और पते से पुष्टि करें।`:`GPS location found (${radius}). Confirm against the map and address.`)));
       if(quality==='approximate'){setAddressMessage(hi?'GPS अनुमानित है। सही गाँव या पहचान की जगह खुद लिखें।':'GPS is approximate. Enter the actual village or landmark.');return;}
       void (async()=>{
         try{
           setReverseStatus('Requesting');
-          const response=await fetch('/api/public/reverse-location',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({latitude:fix.latitude,longitude:fix.longitude})});
+          const controller=new AbortController();reverseAbort.current=controller;
+          const response=await fetch('/api/public/reverse-location',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({latitude:fix.latitude,longitude:fix.longitude}),signal:controller.signal});
           if(request!==version.current)return;
           setReverseStatus(`HTTP ${response.status}`);
           if(!response.ok){setAddressMessage(hi?'GPS पिन मिल गया, लेकिन गाँव का नाम नहीं मिला। सही गाँव या पहचान की जगह लिखें।':'GPS pin found, but the village name was unavailable. Enter the actual village or landmark.');return;}

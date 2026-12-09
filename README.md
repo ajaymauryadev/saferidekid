@@ -4,6 +4,8 @@ Deployment preparation and release status: [deployment guide](docs/DEPLOYMENT_GU
 
 SafeRide is a React/Express/MongoDB app for one transport operator. The root HTML simulation is a **read-only design reference**; its demo users, GPS, fees and payments are not used by the React app. Customer accounts, school enrollment, fleet and route scheduling are implemented.
 
+Map provider setup, verified rural place migration, usage terms, and coverage evidence are documented in [MAP_COVERAGE_AND_OPERATIONS_2026-12-09.md](MAP_COVERAGE_AND_OPERATIONS_2026-12-09.md). After configuring the primary business and MongoDB, run `npx tsx apps/api/src/seed-map-places.ts` to install the reviewed place records without overwriting owner edits.
+
 School transport includes student tracking and driver-confirmed events, enrollment, routes and seats, monthly fees with owner verification, daily driver duties, owner operations, and reports. Private booking, eligible goods requests and urgent assistance are also available. Use the readiness checklist before live operations.
 
 ## Start

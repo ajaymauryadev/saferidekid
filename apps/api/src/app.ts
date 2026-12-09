@@ -24,10 +24,12 @@ import {createStudentHomeRouter} from './student-home.js';
 import { createNotificationRouter, createOwnerCommunicationRouter } from './notifications.js';
 import { createOwnerOverviewRouter } from './owner-overview.js';
 import {createFinanceRouter,createCustomerFinanceRouter} from './finance.js';
+import {publicMapRouter,createOwnerMapRouter} from './map-places.js';
 
 const databaseState = () => ['disconnected', 'connected', 'connecting', 'disconnecting'][mongoose.connection.readyState] as 'connected' | 'disconnected' | 'connecting' | 'disconnecting';
 export function createApp(webOrigin: string, secureCookies = process.env.NODE_ENV === 'production', allowedHosts?: readonly string[], requestLogger?: RequestHandler) {
   const app = express();
+  const mapOrigins=(process.env.MAP_RESOURCE_ORIGINS||process.env.MAP_STYLE_ORIGIN||'').split(',').map(value=>value.trim()).flatMap(value=>{try{const url=new URL(value);return url.protocol==='https:'&&url.origin===url.href.replace(/\/$/,'')?[url.origin]:[];}catch{return [];}});
   app.disable('x-powered-by');
   if (allowedHosts?.length) app.use((req, res, next) => {
     const host = req.get('host')?.toLowerCase();
@@ -35,7 +37,7 @@ export function createApp(webOrigin: string, secureCookies = process.env.NODE_EN
     return next();
   });
   app.use(helmet({
-    contentSecurityPolicy:{directives:{imgSrc:["'self'","data:","https://tile.openstreetmap.org"]}},
+    contentSecurityPolicy:{directives:{imgSrc:["'self'","data:","blob:","https://tiles.openfreemap.org",...mapOrigins],connectSrc:["'self'","https://tiles.openfreemap.org",...mapOrigins,"wss:"],workerSrc:["'self'","blob:"]}},
     referrerPolicy:{policy:'strict-origin-when-cross-origin'}
   }));
   app.use(cors({ origin: (origin, callback) => callback(null, !origin || isAllowedWebOrigin(origin, webOrigin)), credentials: true, methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] }));
@@ -45,10 +47,12 @@ export function createApp(webOrigin: string, secureCookies = process.env.NODE_EN
   app.get('/api/health', (_req, res) => res.json({ status: 'ok', service: 'saferide-api' }));
   app.get('/api/ready', (_req, res) => { const database = databaseState(); res.status(database === 'connected' ? 200 : 503).json({ ready: database === 'connected', database }); });
   app.use('/api/public', publicRouter);
+  app.use('/api/public',publicMapRouter);
   app.use('/api/public/urgent',createPublicUrgentRouter(webOrigin));
   app.use('/api/auth', createAuthRouter(webOrigin, secureCookies));
   app.use('/api/owner', createOwnerAuthRouter(webOrigin));
   app.use('/api/owner/control', createOwnerControlRouter(webOrigin));
+  app.use('/api/owner/maps',createOwnerMapRouter(webOrigin));
   app.use('/api/owner/school', createOwnerSchoolRouter(webOrigin));
   app.use('/api/owner/ops', createOwnerFleetRouter(webOrigin));
   app.use('/api/owner/students', createOwnerStudentsRouter(webOrigin));
