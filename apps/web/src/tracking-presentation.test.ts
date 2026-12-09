@@ -2,7 +2,7 @@ import {describe,expect,it} from 'vitest';
 import type {LocationState} from '@saferide/shared';
 import {acceptedPosition,headingDegrees,ownerTripsForFilter,shouldFollowObservation,speedKmh,trackingDisplay} from './tracking-presentation';
 
-const base:LocationState={freshnessMs:15_000,kind:'run',tripId:'run-1',vehicleId:'vehicle-1',state:'FRESH',latitude:26.5,longitude:80.3,accuracy:20,speed:null,heading:null,observedAt:'2026-12-05T10:00:00.000Z',receivedAt:'2026-12-05T10:00:00.000Z',heartbeatAt:'2026-12-05T10:00:00.000Z',connectivity:'CONNECTED',trackingPermission:'ACTIVE',locationAvailability:'AVAILABLE',gpsQuality:'GOOD',observationFreshness:'RECENT',tripLifecycle:'ACTIVE',revision:2,sessionId:null,sharing:true};
+const base:LocationState={freshnessMs:15_000,kind:'run',tripId:'run-1',vehicleId:'vehicle-1',state:'FRESH',latitude:26.5,longitude:80.3,accuracy:20,speed:null,heading:null,observedAt:'2026-12-05T10:00:00.000Z',receivedAt:'2026-12-05T10:00:00.000Z',heartbeatAt:'2026-12-05T10:00:00.000Z',leaseUntil:null,connectivity:'CONNECTED',trackingPermission:'ACTIVE',locationAvailability:'AVAILABLE',gpsQuality:'GOOD',observationFreshness:'RECENT',tripLifecycle:'ACTIVE',revision:2,sessionId:null,sharing:true};
 const now=Date.parse('2026-12-05T10:00:05.000Z');
 describe('tracking presentation',()=>{
   it('uses successive accepted positions and follows only until user exploration',()=>{

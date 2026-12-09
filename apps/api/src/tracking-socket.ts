@@ -56,8 +56,8 @@ export function attachTrackingSocket(server:HttpServer,webOrigin:string){
         const user=await signedIn(socket.handshake.headers.cookie);
         const point=user&&await locationForUser(kind,tripId,user,selection.childId);
         if(socket.data.selection!==selection||!socket.rooms.has(target))return;
-        if(!point){await socket.leave(target);socket.emit('tracking:revoked');return;}
-        if(point.revision<(socket.data.lastTrackingRevision??0))return;
+        if(!point){socket.data.joinVersion=(socket.data.joinVersion??0)+1;socket.data.selection=undefined;await socket.leave(target);socket.emit('tracking:revoked');return;}
+        if(point.revision<=(socket.data.lastTrackingRevision??-1))return;
         socket.data.lastTrackingRevision=point.revision;
         socket.emit('tracking:update',point);
       })().catch(()=>socket.disconnect(true));

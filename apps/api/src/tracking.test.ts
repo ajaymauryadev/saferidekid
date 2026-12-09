@@ -111,6 +111,36 @@ it('revokes the publisher on logout and requires a new consented session',async(
   expect((await send('driver','/api/tracking/point',{kind:'run',tripId:runId,sessionId:old,requestId:randomUUID(),latitude:26.9,longitude:80.9,accuracy:20,observedAt:new Date().toISOString()})).status).toBe(409);
   const fresh=await send('driver','/api/tracking/sharing',{kind:'run',tripId:runId,enabled:true});expect(fresh.status).toBe(200);expect(fresh.body.sessionId).not.toBe(old);
 });
+it('keeps heartbeat and observation clocks separate and rejects changed retries',async()=>{
+  const observedAt=new Date().toISOString(),requestId=randomUUID();
+  const body={kind:'run' as const,tripId:runId,sessionId:sessions.driver,requestId,latitude:28.6,longitude:77.2,accuracy:20,speed:null,heading:null,observedAt};
+  const accepted=await send('driver','/api/tracking/point',body);
+  expect(accepted.status).toBe(200);
+  expect(accepted.body).toMatchObject({observedAt,receivedAt:expect.any(String),leaseUntil:expect.any(String),revision:expect.any(Number)});
+  expect((await send('driver','/api/tracking/point',{...body,latitude:28.601})).body.error.code).toBe('REQUEST_ID_CONFLICT');
+  const heartbeat=await send('driver','/api/tracking/heartbeat',{kind:'run',tripId:runId,sessionId:sessions.driver});
+  expect(heartbeat.status).toBe(200);
+  expect(heartbeat.body.observedAt).toBe(observedAt);
+  expect(heartbeat.body.receivedAt).toBe(accepted.body.receivedAt);
+  expect(heartbeat.body.revision).toBe(accepted.body.revision+1);
+  await TripLocation.updateOne({tripId:runId},{$set:{leaseUntil:new Date(Date.now()-1000)}});
+  const expired=await agents.driver.get(`/api/tracking/status/run/${runId}`);
+  expect(expired.body).toMatchObject({trackingPermission:'EXPIRED',sharing:false,revision:heartbeat.body.revision+1});
+  expect((await send('driver','/api/tracking/heartbeat',{kind:'run',tripId:runId,sessionId:sessions.driver})).status).toBe(409);
+  expect((await send('driver','/api/tracking/sharing',{kind:'run',tripId:runId,enabled:true})).status).toBe(200);
+});
+it('acknowledges concurrent duplicate start and stop retries once',async()=>{
+  await send('driver','/api/tracking/sharing',{kind:'run',tripId:runId,enabled:false});
+  const idempotencyKey=randomUUID(),start={kind:'run',tripId:runId,enabled:true,idempotencyKey};
+  const [first,second]=await Promise.all([send('driver','/api/tracking/sharing',start),send('driver','/api/tracking/sharing',start)]);
+  expect(first.status).toBe(200);expect(second.status).toBe(200);
+  expect(first.body.sessionId).toBe(second.body.sessionId);
+  const stop={kind:'run',tripId:runId,enabled:false,sessionId:first.body.sessionId};
+  const [one,two]=await Promise.all([send('driver','/api/tracking/sharing',stop),send('driver','/api/tracking/sharing',stop)]);
+  expect(one.status).toBe(200);expect(two.status).toBe(200);
+  expect(one.body.revision).toBe(two.body.revision);
+  expect((await send('driver','/api/tracking/sharing',{kind:'run',tripId:runId,enabled:true})).status).toBe(200);
+});
 it('stops sharing and immediately revokes completed run access',async()=>{expect((await send('driver','/api/tracking/sharing',{kind:'run',tripId:runId,enabled:false})).body.state).toBe('DISABLED');expect((await send('driver','/api/tracking/point',{kind:'run',tripId:runId,latitude:28,longitude:77,accuracy:10,observedAt:new Date().toISOString()})).status).toBe(409);await SchoolRun.updateOne({_id:runId},{$set:{status:'COMPLETED'}});expect((await agents.parent.get(`/api/tracking/run/${runId}?childId=${childId}`)).status).toBe(404);expect((await send('driver','/api/tracking/sharing',{kind:'run',tripId:runId,enabled:true})).status).toBe(404);});
 it('allows only the booked customer during an active private trip',async()=>{expect((await agents.parent.get(`/api/tracking/booking/${bookingId}`)).status).toBe(200);expect((await agents.stranger.get(`/api/tracking/booking/${bookingId}`)).status).toBe(404);await CustomerBooking.updateOne({_id:bookingId},{$set:{status:'COMPLETED',endAt:new Date()}});expect((await agents.parent.get(`/api/tracking/booking/${bookingId}`)).status).toBe(404);});});
 

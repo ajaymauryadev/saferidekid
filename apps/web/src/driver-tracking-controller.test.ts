@@ -4,7 +4,7 @@ import {DriverTrackingController,type Reading,type TrackingTransport,type Tracki
 
 const duty={kind:'run' as const,tripId:'trip'};
 const sessionId='11111111-1111-4111-8111-111111111111';
-const state=(sharing:boolean):LocationState=>({sharing,sessionId:sharing?sessionId:null,freshnessMs:15_000,kind:'run',tripId:'trip',vehicleId:'vehicle',state:sharing?'NO_LOCATION':'DISABLED',latitude:null,longitude:null,accuracy:null,speed:null,heading:null,observedAt:null,receivedAt:null,heartbeatAt:null,connectivity:sharing?'CONNECTED':'UNKNOWN',trackingPermission:sharing?'ACTIVE':'STOPPED',locationAvailability:'NO_FIX',gpsQuality:'UNKNOWN',observationFreshness:'NONE',tripLifecycle:'ACTIVE',revision:1});
+const state=(sharing:boolean):LocationState=>({sharing,sessionId:sharing?sessionId:null,freshnessMs:15_000,kind:'run',tripId:'trip',vehicleId:'vehicle',state:sharing?'NO_LOCATION':'DISABLED',latitude:null,longitude:null,accuracy:null,speed:null,heading:null,observedAt:null,receivedAt:null,heartbeatAt:null,leaseUntil:null,connectivity:sharing?'CONNECTED':'UNKNOWN',trackingPermission:sharing?'ACTIVE':'STOPPED',locationAvailability:'NO_FIX',gpsQuality:'UNKNOWN',observationFreshness:'NONE',tripLifecycle:'ACTIVE',revision:1});
 const deferred=<T,>()=>{let resolve!:(value:T)=>void,reject!:(reason:unknown)=>void;const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 let visible=true,online=true,readingCallback:(position:GeolocationPosition)=>void=()=>{};
 const watch=vi.fn((_success:(position:GeolocationPosition)=>void)=>1),clearWatch=vi.fn();
