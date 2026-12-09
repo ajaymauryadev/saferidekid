@@ -4,7 +4,7 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import {NearbyVillagesResponseSchema,type NearbyVillage} from '@saferide/shared';
 import {asLngLat,mapStyle,regionalOverview,validPoint,type DevicePoint,type MapPoint} from './map-provider';
 
-type Props={point?:MapPoint|null;device?:DevicePoint|null;searchCenter?:MapPoint|null;label?:string;select?:(point:MapPoint)=>void;onCenter?:(point:MapPoint)=>void;vehicle?:boolean;follow?:boolean;onExplore?:()=>void;onRecenter?:()=>void;hi?:boolean;accuracy?:number;route?:MapPoint[]};
+type Props={point?:MapPoint|null;device?:DevicePoint|null;searchCenter?:MapPoint|null;label?:string;select?:(point:MapPoint)=>void;onCenter?:(point:MapPoint)=>void;vehicle?:boolean;follow?:boolean;exploreVillages?:boolean;onExplore?:()=>void;onRecenter?:()=>void;hi?:boolean;accuracy?:number;route?:MapPoint[]};
 const villageZoom=10.5;
 function distanceMeters(a:MapPoint,b:MapPoint){const radians=Math.PI/180,dl=(a.longitude-b.longitude)*radians,dp=(a.latitude-b.latitude)*radians;const haversine=Math.sin(dp/2)**2+Math.cos(a.latitude*radians)*Math.cos(b.latitude*radians)*Math.sin(dl/2)**2;return Math.round(12_742_000*Math.atan2(Math.sqrt(haversine),Math.sqrt(1-haversine)));}
 type VisiblePlace=MapPoint&{id:string;name:string;kind:string;distanceMeters:number;source:'OSM'|'LGD'};
@@ -43,11 +43,12 @@ function nearbyMappedPlace(instance:MapLibreMap,position:MapPoint,hi:boolean){
   }
   return closest?`${closest.name} · ${closest.meters} m`:'';
 }
-export default function SharedMap({point=null,device=null,searchCenter=null,label,select,onCenter,onRecenter,vehicle=false,follow=false,onExplore,hi=false,accuracy,route=[]}:Props){
+export default function SharedMap({point=null,device=null,searchCenter=null,label,select,onCenter,onRecenter,vehicle=false,follow=false,exploreVillages=false,onExplore,hi=false,accuracy,route=[]}:Props){
   const host=useRef<HTMLDivElement>(null),map=useRef<MapLibreMap|null>(null),pointMarker=useRef<Marker|null>(null),deviceMarker=useRef<Marker|null>(null);
-  const callbacks=useRef({select,onCenter,onExplore});callbacks.current={select,onCenter,onExplore};
+  const canBrowseVillages=!!select||exploreVillages;
+  const callbacks=useRef({select,onCenter,onExplore,lookupVillages:canBrowseVillages});callbacks.current={select,onCenter,onExplore,lookupVillages:canBrowseVillages};
   const [error,setError]=useState(''),[retry,setRetry]=useState(0),[loaded,setLoaded]=useState(false),[ready,setReady]=useState(false),[nearby,setNearby]=useState(''),[visiblePlaces,setVisiblePlaces]=useState<VisiblePlace[]>([]),[placesScanned,setPlacesScanned]=useState(false),[lgdVillages,setLgdVillages]=useState<NearbyVillage[]|null>(null),[lgdDate,setLgdDate]=useState<string|null>(null),[villageCenter,setVillageCenter]=useState<MapPoint|null>(null);
-  const shownPlaces=[...visiblePlaces,...(lgdVillages??[]).filter(village=>map.current?.getBounds().contains(asLngLat(village))&&!visiblePlaces.some(place=>distanceMeters(place,village)<200&&place.name.toLocaleLowerCase()===village.name.toLocaleLowerCase())).map(village=>{const center=map.current!.getCenter();return {...village,kind:'village',source:'LGD' as const,distanceMeters:distanceMeters({latitude:center.lat,longitude:center.lng},village)};})].sort((a,b)=>a.distanceMeters-b.distanceMeters).slice(0,40);
+  const shownPlaces=[...visiblePlaces,...(lgdVillages??[]).filter(village=>!visiblePlaces.some(place=>distanceMeters(place,village)<200&&place.name.toLocaleLowerCase()===village.name.toLocaleLowerCase())).map(village=>{const center=map.current!.getCenter();return {...village,kind:'village',source:'LGD' as const,distanceMeters:distanceMeters({latitude:center.lat,longitude:center.lng},village)};})].sort((a,b)=>a.distanceMeters-b.distanceMeters).slice(0,40);
   const villageLookupLatitude=villageCenter?.latitude??null;
   const villageLookupLongitude=villageCenter?.longitude??null;
   const initial=validPoint(point)?point:validPoint(device)?device:validPoint(searchCenter)?searchCenter:regionalOverview;
@@ -61,17 +62,18 @@ export default function SharedMap({point=null,device=null,searchCenter=null,labe
     map.current=instance;instance.addControl(new maplibregl.AttributionControl({compact:true}));
     let baseTileSeen=false;
     instance.on('sourcedata',event=>{if(event.tile&&!['location-accuracy','trip-route'].includes(event.sourceId))baseTileSeen=true;});
-    instance.on('load',()=>{setLoaded(true);if(select&&instance.getZoom()>=10){const center=instance.getCenter();setVillageCenter({latitude:Math.round(center.lat*100)/100,longitude:Math.round(center.lng*100)/100});}});
+    instance.on('load',()=>{setLoaded(true);if(callbacks.current.lookupVillages&&instance.getZoom()>=10){const center=instance.getCenter();setVillageCenter({latitude:Math.round(center.lat*100)/100,longitude:Math.round(center.lng*100)/100});}});
     instance.on('idle',()=>{if(baseTileSeen&&instance.isStyleLoaded()){setError('');setReady(true);}});
     instance.on('error',()=>setError('Map data is temporarily unavailable.'));
     instance.on('click',event=>{callbacks.current.select?.({latitude:event.lngLat.lat,longitude:event.lngLat.wrap().lng});});
-    instance.on('moveend',()=>{const center=instance.getCenter();callbacks.current.onCenter?.({latitude:center.lat,longitude:center.lng});if(select)setVillageCenter(instance.getZoom()>=10?{latitude:Math.round(center.lat*100)/100,longitude:Math.round(center.lng*100)/100}:null);});
+    instance.on('moveend',()=>{const center=instance.getCenter();callbacks.current.onCenter?.({latitude:center.lat,longitude:center.lng});if(callbacks.current.lookupVillages)setVillageCenter(instance.getZoom()>=10?{latitude:Math.round(center.lat*100)/100,longitude:Math.round(center.lng*100)/100}:null);});
     instance.on('dragstart',event=>{if(event.originalEvent)callbacks.current.onExplore?.();});
     instance.on('zoomstart',event=>{if(event.originalEvent)callbacks.current.onExplore?.();});
     const exploreByWheel=()=>callbacks.current.onExplore?.(),element=host.current;
     element.addEventListener('wheel',exploreByWheel,{passive:true});
     return()=>{element.removeEventListener('wheel',exploreByWheel);pointMarker.current?.remove();deviceMarker.current?.remove();pointMarker.current=null;deviceMarker.current=null;map.current=null;instance.remove();setLoaded(false);setReady(false);};
   },[retry]);
+  useEffect(()=>{const instance=map.current;if(!instance||!loaded)return;if(!canBrowseVillages){setVillageCenter(null);return;}const center=instance.getCenter();setVillageCenter(instance.getZoom()>=10?{latitude:Math.round(center.lat*100)/100,longitude:Math.round(center.lng*100)/100}:null);},[loaded,canBrowseVillages]);
   useEffect(()=>{const instance=map.current;if(!instance)return;if(!validPoint(point)){pointMarker.current?.remove();pointMarker.current=null;return;}if(!pointMarker.current){const marker=new maplibregl.Marker({element:markerElement(vehicle?'vehicle':'pin'),draggable:!!select}).setLngLat(asLngLat(point)).addTo(instance);marker.on('dragend',()=>{const p=marker.getLngLat();callbacks.current.select?.({latitude:p.lat,longitude:p.wrap().lng});});pointMarker.current=marker;}pointMarker.current.setLngLat(asLngLat(point));pointMarker.current.getElement().title=label||'';if(follow){if(vehicle)instance.jumpTo({center:asLngLat(point)});else instance.easeTo({center:asLngLat(point),duration:400});}},[point?.latitude,point?.longitude,vehicle,label,follow,loaded,select]);
   useEffect(()=>{const instance=map.current;if(!instance)return;if(validPoint(device)){if(!deviceMarker.current)deviceMarker.current=new maplibregl.Marker({element:markerElement('device')}).setLngLat(asLngLat(device)).addTo(instance);deviceMarker.current.setLngLat(asLngLat(device));}else{deviceMarker.current?.remove();deviceMarker.current=null;}},[device?.latitude,device?.longitude,loaded]);
   useEffect(()=>{
@@ -101,10 +103,10 @@ export default function SharedMap({point=null,device=null,searchCenter=null,labe
       {!ready&&!error&&<p className="sr-map-loading" role="status">{hi?'नक्शा खुल रहा है…':'Loading map…'}</p>}
       {error&&<div className="sr-map-error" role="status">{vehicle?(hi?'मानचित्र उपलब्ध नहीं है। नीचे GPS का समय और स्थिति देखें।':'Map unavailable. Check the GPS time and status below.'):hi?'मानचित्र उपलब्ध नहीं है। फिर कोशिश करें या पता लिखें।':error+' Retry or enter a written address.'} <button type="button" onClick={()=>{setError('');setLoaded(false);setReady(false);setRetry(x=>x+1);}}>{hi?'फिर कोशिश करें':'Retry map'}</button></div>}
     </div>
-    <section className="sr-nearby-villages" data-village-source={lgdVillages?'LGD_AND_OSM':'OSM_TILES'} aria-label={hi?'दिख रहे क्षेत्र की जगहें':'Places in visible map area'}>
-      <strong>{hi?'नक्शे पर दिख रहे गाँव और शहर':'Villages and cities in view'}</strong>
+    <section className="sr-nearby-villages" data-village-source={lgdVillages?'LGD_AND_OSM':'OSM_TILES'} aria-label={hi?'नक्शे के आसपास की जगहें':'Places near the map center'}>
+      <strong>{hi?'नक्शे के आसपास के गाँव और शहर':'Villages and cities near the map'}</strong>
       {shownPlaces.length?<div className="sr-village-list">{shownPlaces.map(place=><button type="button" key={`${place.source}:${place.id}`} title={`${place.latitude.toFixed(5)}, ${place.longitude.toFixed(5)} · ${place.source}`} onClick={()=>{callbacks.current.onExplore?.();map.current?.easeTo({center:asLngLat(place),zoom:Math.max(map.current.getZoom(),13)});}}><strong>{place.name}</strong><small>{({city:hi?'शहर':'City',town:hi?'कस्बा':'Town',village:hi?'गाँव':'Village',hamlet:hi?'बस्ती':'Hamlet',borough:hi?'इलाका':'Area',suburb:hi?'इलाका':'Area',quarter:hi?'मोहल्ला':'Quarter',neighbourhood:hi?'मोहल्ला':'Neighbourhood',isolated_dwelling:hi?'बस्ती':'Dwelling'} as Record<string,string>)[place.kind]||place.kind} · {place.source} · {place.distanceMeters<1000?`${place.distanceMeters} m`:`${(place.distanceMeters/1000).toFixed(1)} km`}</small>{villageDetails(place)&&<small>{villageDetails(place)}</small>}</button>)}</div>:<p role="status">{placesScanned?(hi?'इस हिस्से में दर्ज नाम नहीं मिले; नक्शा खिसकाएँ या खोजें।':'No mapped names in this view. Pan the map or search.'):(hi?'नक्शे की जगहें लोड हो रही हैं…':'Loading mapped places…')}</p>}
-      <small>{hi?'नक्शा खिसकाने या ज़ूम करने पर सूची बदलेगी। दूरी मानचित्र के केंद्र से अनुमानित है; नाम दबाने से पिकअप पक्का नहीं होता।':'The list updates as you pan or zoom. Distance from the map center is approximate; tapping a name does not confirm pickup.'}{lgdVillages?(hi?' · LGD गाँव भी शामिल हैं':' · Includes LGD villages')+(lgdDate?' · '+lgdDate:''):''}</small>
+      <small>{hi?'नक्शा खिसकाने या ज़ूम करने पर सूची बदलेगी। OSM नाम दिख रहे मानचित्र से और LGD गाँव केंद्र के 12 किमी के भीतर हैं। दूरी अनुमानित है; नाम दबाने से पिकअप पक्का नहीं होता।':'The list updates as you pan or zoom. OSM names come from visible map tiles; LGD villages are within 12 km of the center. Distances are approximate; tapping a name does not confirm pickup.'}{lgdVillages&&lgdDate?' · '+lgdDate:''}</small>
     </section>
   </>;
 }
