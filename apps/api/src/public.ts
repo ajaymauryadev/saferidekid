@@ -64,7 +64,8 @@ publicRouter.post('/nearby-villages',async(req,res)=>{
       const distanceMeters=villageDistance({latitude,longitude},{latitude:lat,longitude:lon});
       if(distanceMeters>12_000)continue;
       const id=String(p.vil_lgd??`${name}:${lat.toFixed(5)}:${lon.toFixed(5)}`);
-      if(!unique.has(id))unique.set(id,{id,name,latitude:lat,longitude:lon,distanceMeters});
+      const detail=(value:unknown)=>typeof value==='string'&&value.trim()?value.trim().slice(0,100):null;
+      if(!unique.has(id))unique.set(id,{id,name,latitude:lat,longitude:lon,distanceMeters,district:detail(p.dtname_now)||detail(p.dtname),subdistrict:detail(p.sdtname),block:detail(p.block_name),gramPanchayat:detail(p.gp_name),state:detail(p.stname)});
       if(!dataDate&&typeof p.lgd_date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(p.lgd_date))dataDate=p.lgd_date;
     }
     const villages=[...unique.values()].sort((a,b)=>a.distanceMeters-b.distanceMeters||a.name.localeCompare(b.name));

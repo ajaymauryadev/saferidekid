@@ -140,8 +140,8 @@ export default {
     }
     if (path.startsWith('/socket.io/')) {
       return Response.json(
-        { error: 'Live socket transport is unavailable on this deployment.' },
-        { status: 503, headers: { 'Cache-Control': 'no-store' } },
+        { error: 'This deployment uses the authenticated /api/tracking/live WebSocket for live tracking.' },
+        { status: 410, headers: { 'Cache-Control': 'no-store' } },
       );
     }
     return env.ASSETS.fetch(request);

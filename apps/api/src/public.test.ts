@@ -21,7 +21,7 @@ describe('public data and enquiries', () => {
   it('fetches nearby LGD villages for the requested GPS point without seeded place records',async()=>{
     const oldFetch=globalThis.fetch;
     const provider=vi.fn().mockResolvedValue({ok:true,json:async()=>({features:[
-      {properties:{vil_lgd:135024,lgd_name:'Nighasan',lgd_status:'current',lgd_date:'2026-12-06'},_lat:28.23506,_lng:80.85974},
+      {properties:{vil_lgd:135024,lgd_name:'Nighasan',lgd_status:'current',lgd_date:'2026-12-06',dtname_now:'Kheri',sdtname:'Nighasan',block_name:'NIGHASAN',gp_name:'NIGHASAN',stname:'UTTAR PRADESH'},_lat:28.23506,_lng:80.85974},
       {properties:{vil_lgd:135037,lgd_name:'Lodhauri',lgd_status:'current'},_lat:28.24187,_lng:80.855},
       {properties:{vil_lgd:135099,lgd_name:'',lgd_status:'current'},_lat:28.24,_lng:80.86},
       {properties:{vil_lgd:135100,lgd_name:'Retired village',lgd_status:'retired'},_lat:28.24,_lng:80.86},
@@ -33,6 +33,7 @@ describe('public data and enquiries', () => {
       const first=await request(app).post('/api/public/nearby-villages').send({latitude:28.235056,longitude:80.8597376});
       expect(first.status).toBe(200);
       expect(first.body).toMatchObject({source:'LGD',dataDate:'2026-12-06',villages:[{id:'135024',name:'Nighasan'},{id:'135037',name:'Lodhauri'}]});
+      expect(first.body.villages[0]).toMatchObject({district:'Kheri',subdistrict:'Nighasan',block:'NIGHASAN',gramPanchayat:'NIGHASAN',state:'UTTAR PRADESH'});
       expect(first.body.villages).toHaveLength(2);
       const url=new URL(provider.mock.calls[0][0]);
       expect(url.searchParams.get('layer')).toBe('lgd_villages');
