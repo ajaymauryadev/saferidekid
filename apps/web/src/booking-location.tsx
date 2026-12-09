@@ -92,6 +92,7 @@ export function BookingLocation({field,address,point,setAddress,setPoint,onPendi
     }}>{result.label} · {result.latitude.toFixed(4)}, {result.longitude.toFixed(4)} <small>{result.attribution}</small></button></li>)}</ul>}
     {searchMessage&&<p role="status">{searchMessage}</p>}
     {gps.message&&<p role="status">{gps.message}</p>}
+    {gps.placeLabel&&<p role="status"><strong>{gps.placeLabel}</strong> · {hi?'© OpenStreetMap योगदानकर्ता':'© OpenStreetMap contributors'}</p>}
     {gps.addressMessage&&<p role="status">{gps.addressMessage}</p>}
     {gps.suggestion&&<p>{hi?'पते का सुझाव':'Suggested address'} · {gps.suggestion} <button type="button" className="button secondary" onClick={()=>setAddress(gps.suggestion)}>{hi?'यह पता इस्तेमाल करें':'Use this address'}</button></p>}
     {open&&<><p>{hi?'नक्शा ज़ूम करें और सही जगह पर टैप करें, या सिर्फ़ पता लिखें।':'Zoom to your landmark and tap to place a pin, or use the typed address.'}</p>

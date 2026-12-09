@@ -1,8 +1,10 @@
-/* global fetch, console */
+/* global fetch, console, process */
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 
-const origin='https://saferidekids-cloudflare-stage.ajaykmaurya-dev.workers.dev';
+const deployment=process.argv[2]==='preview'?'preview':'cloudflare-stage';
+const origin=`https://saferidekids-${deployment}.ajaykmaurya-dev.workers.dev`;
+const screenshotPrefix=deployment==='preview'?'cloudflare-preview':'cloudflare-stage';
 const expected=['Lakhimpur','Nighasan','Palia Kalan','Singahi','Tikunia'];
 const placesResponse=await fetch(`${origin}/api/public/places`);
 assert.equal(placesResponse.status,200);
@@ -42,10 +44,10 @@ try{
   assert(tiles.length>0,'No vector tile returned 200');
   assert.equal(await page.locator('.sr-map-error').count(),0,'Map reports a rendering error');
   assert.deepEqual(await page.locator('.sr-map-places button').allTextContents(),expected);
-  await page.locator('.sr-map').screenshot({path:'docs/cloudflare-stage-map-zoom9.png'});
+  await page.locator('.sr-map').screenshot({path:`docs/${screenshotPrefix}-map-zoom9.png`});
   await page.locator('.sr-map-places button').filter({hasText:'Singahi'}).click();
   await page.waitForTimeout(2000);
-  await page.locator('.sr-map').screenshot({path:'docs/cloudflare-stage-map-zoom12.png'});
+  await page.locator('.sr-map').screenshot({path:`docs/${screenshotPrefix}-map-zoom12.png`});
   const box=await page.locator('.sr-map').boundingBox();
   assert(box);
   await page.mouse.click(box.x+box.width/2,box.y+box.height/2);

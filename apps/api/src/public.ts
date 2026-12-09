@@ -8,9 +8,11 @@ import { sendEnquiryEmail } from './enquiry-email.js';
 import {MapPlace} from './map-places.js';
 
 export const publicRouter = Router();
+let reverseOverride:{url?:string;format?:string;apiKey?:string}={};
+export function setReverseGeocoderConfig(config:{url?:string;format?:string;apiKey?:string}){reverseOverride=config;}
 const windows = new Map<string, { count: number; resetAt: number }>();
 const WINDOW_MS = 15 * 60_000;
-type AddressDetails={village?:string;locality?:string;district?:string;state?:string};
+type AddressDetails={village?:string;locality?:string;district?:string;state?:string;distanceMeters?:number;source?:string};
 const reverseCache = new Map<string, { address: string;details:AddressDetails; expiresAt: number }>();
 let lastReverseRequestAt = 0;
 type PlaceResult={latitude:number;longitude:number;label:string;attribution:string};
@@ -95,9 +97,10 @@ publicRouter.post('/reverse-location', async (req, res) => {
     return res.status(400).json({ error: { code: 'INVALID_LOCATION', message: 'Choose a valid point on the map.' } });
   }
   // A configured, contractually suitable provider is required for public traffic.
-  if (!process.env.REVERSE_GEOCODER_URL) return res.status(503).json({ error: { code: 'LOOKUP_NOT_CONFIGURED', message: 'Address lookup is not configured. Enter a village or landmark.' } });
+  const providerUrl=reverseOverride.url||process.env.REVERSE_GEOCODER_URL;
+  if (!providerUrl) return res.status(503).json({ error: { code: 'LOOKUP_NOT_CONFIGURED', message: 'Address lookup is not configured. Enter a village or landmark.' } });
   let url: URL;
-  try { url = new URL(process.env.REVERSE_GEOCODER_URL); if (url.protocol !== 'https:') throw new Error('HTTPS required'); }
+  try { url = new URL(providerUrl); if (url.protocol !== 'https:') throw new Error('HTTPS required'); }
   catch { return res.status(503).json({ error: { code: 'LOOKUP_UNAVAILABLE', message: 'Address lookup is unavailable. Enter a landmark.' } }); }
   const key = `${latitude.toFixed(5)},${longitude.toFixed(5)}`;
   const cached = reverseCache.get(key);
@@ -105,12 +108,32 @@ publicRouter.post('/reverse-location', async (req, res) => {
   if (Date.now() - lastReverseRequestAt < 1100) return res.status(429).json({ error: { code: 'LOOKUP_BUSY', message: 'Address lookup is busy. Enter a landmark or try the pin again.' } });
   lastReverseRequestAt = Date.now();
   try {
-    // Nominatim-compatible reverse APIs take latitude in lat and longitude in lon.
+    // The configured provider receives only the coordinate explicitly selected by the user.
     url.searchParams.set('lat',latitude.toFixed(5));url.searchParams.set('lon',longitude.toFixed(5));
-    url.searchParams.set('format','jsonv2');url.searchParams.set('addressdetails','1');url.searchParams.set('zoom','18');
-    const response = await fetch(url, { headers: { 'User-Agent': 'SafeRide/0.1 (pickup address lookup)', Accept: 'application/json', ...(process.env.REVERSE_GEOCODER_API_KEY ? { Authorization: `Bearer ${process.env.REVERSE_GEOCODER_API_KEY}` } : {}) }, signal: AbortSignal.timeout(6000) });
+    const photon=(reverseOverride.format||process.env.REVERSE_GEOCODER_FORMAT)==='photon'||(url.pathname.endsWith('/reverse') && url.hostname.includes('photon'));
+    if(photon){url.searchParams.set('limit','1');url.searchParams.set('radius','3');url.searchParams.append('layer','city');url.searchParams.append('layer','locality');}
+    else {url.searchParams.set('format','jsonv2');url.searchParams.set('addressdetails','1');url.searchParams.set('zoom','18');}
+    const apiKey=reverseOverride.apiKey||process.env.REVERSE_GEOCODER_API_KEY;
+    const response = await fetch(url, { headers: { 'User-Agent': 'SafeRide/0.1 (pickup address lookup)', Accept: 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) }, signal: AbortSignal.timeout(6000) });
     if (!response.ok) return res.status(503).json({ error: { code: 'LOOKUP_UNAVAILABLE', message: 'Address lookup is unavailable. Enter a landmark.' } });
     const result: unknown = await response.json();
+    if(photon){
+      const features=typeof result==='object'&&result&&'features' in result&&Array.isArray(result.features)?result.features:[];
+      const feature=features[0],props=feature?.properties as Record<string,unknown>|undefined,coords=feature?.geometry?.coordinates;
+      const name=typeof props?.name==='string'?props.name.trim().slice(0,120):'';
+      if(!name||!Array.isArray(coords)||!Number.isFinite(coords[0])||!Number.isFinite(coords[1]))return res.status(404).json({error:{code:'ADDRESS_NOT_FOUND',message:'No mapped place was found nearby.'}});
+      const radians=Math.PI/180,dl=(coords[0]-longitude)*radians,dp=(coords[1]-latitude)*radians;
+      const a=Math.sin(dp/2)**2+Math.cos(latitude*radians)*Math.cos(coords[1]*radians)*Math.sin(dl/2)**2;
+      const distanceMeters=Math.round(12_742_000*Math.atan2(Math.sqrt(a),Math.sqrt(1-a)));
+      if(distanceMeters>3000)return res.status(404).json({error:{code:'ADDRESS_NOT_FOUND',message:'No mapped place was found nearby.'}});
+      const part=(key:string)=>typeof props?.[key]==='string'?(props[key] as string).trim().slice(0,120):undefined;
+      const village=['village','hamlet'].includes(String(props?.osm_value))?name:undefined;
+      const details:AddressDetails={...(village?{village}:{locality:name}),district:part('county'),state:part('state'),distanceMeters,source:'© OpenStreetMap contributors'};
+      const address=[name,details.district,details.state].filter(Boolean).join(', ').slice(0,250);
+      if(reverseCache.size>=1000)reverseCache.delete(reverseCache.keys().next().value!);
+      reverseCache.set(key,{address,details,expiresAt:Date.now()+24*60*60_000});
+      return res.json({address,...details});
+    }
     const fields=typeof result==='object'&&result && 'address' in result && typeof result.address==='object'&&result.address?result.address as Record<string,unknown>:{};
     const part=(...keys:string[])=>keys.map(key=>fields[key]).find((value):value is string=>typeof value==='string'&&!!value.trim());
     const details={village:part('village','hamlet'),locality:part('neighbourhood','suburb','town','city'),district:part('state_district','county'),state:part('state')};

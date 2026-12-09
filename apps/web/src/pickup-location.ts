@@ -70,8 +70,8 @@ const messages={
 export function usePickupLookup(hi:boolean,select:(point:PickupFix|null)=>void,onAddressFound?:(address:string)=>void) {
   const version=useRef(0),session=useRef<(()=>void)|null>(null);
   const reverseAbort=useRef<AbortController|null>(null);
-  const [message,setMessage]=useState(''),[suggestion,setSuggestion]=useState(''),[addressMessage,setAddressMessage]=useState(''),[reverseStatus,setReverseStatus]=useState('Not requested'),[locating,setLocating]=useState(false);
-  function cancel(){version.current++;session.current?.();session.current=null;reverseAbort.current?.abort();reverseAbort.current=null;setLocating(false);setMessage('');setSuggestion('');setAddressMessage('');setReverseStatus('Not requested');}
+  const [message,setMessage]=useState(''),[suggestion,setSuggestion]=useState(''),[placeLabel,setPlaceLabel]=useState(''),[addressMessage,setAddressMessage]=useState(''),[reverseStatus,setReverseStatus]=useState('Not requested'),[locating,setLocating]=useState(false);
+  function cancel(){version.current++;session.current?.();session.current=null;reverseAbort.current?.abort();reverseAbort.current=null;setLocating(false);setMessage('');setSuggestion('');setPlaceLabel('');setAddressMessage('');setReverseStatus('Not requested');}
   useEffect(()=>()=>{version.current++;session.current?.();session.current=null;reverseAbort.current?.abort();},[]);
   useEffect(()=>{cancel();},[hi]);
   function locate(){
@@ -97,11 +97,14 @@ export function usePickupLookup(hi:boolean,select:(point:PickupFix|null)=>void,o
           const data:unknown=await response.json();
           if(request===version.current&&typeof data==='object'&&data!==null&&'address' in data&&typeof data.address==='string'){
             const found=data.address.trim();
-            if(found){setSuggestion(found);onAddressFound?.(found);setAddressMessage(hi?'नक्शे का पता सुझाव भरा गया है। सही गाँव और पिकअप जगह जाँचें।':'A map address suggestion was filled. Check the actual village and pickup spot.');}
+            const item=data as Record<string,unknown>;
+            const locality=typeof item.village==='string'&&item.village.trim()?item.village.trim():typeof item.locality==='string'&&item.locality.trim()?item.locality.trim():'';
+            if(locality){const distance=typeof item.distanceMeters==='number'&&Number.isFinite(item.distanceMeters)?` · ${Math.round(item.distanceMeters)} m`:'';setPlaceLabel((hi?'GPS के पास नक्शे पर दर्ज जगह: ':'Nearby mapped place: ')+locality+distance);}
+            if(found){setSuggestion(found);onAddressFound?.(found);setAddressMessage(hi?'यह GPS पिन के पास मिले नक्शे के डेटा का सुझाव है। गाँव और पिकअप जगह जाँचें।':'This is a map-data suggestion near the GPS pin. Check the village and pickup spot.');}
           }
         }catch{if(request===version.current){setReverseStatus('Network error');setAddressMessage(hi?'गाँव का नाम नहीं मिल सका। सही गाँव या पहचान की जगह लिखें।':'Village name lookup failed. Enter the actual village or landmark.');}}
       })();
     });
   }
-  return {locate,locating,message,setMessage,suggestion,addressMessage,reverseStatus,cancel};
+  return {locate,locating,message,setMessage,suggestion,placeLabel,addressMessage,reverseStatus,cancel};
 }

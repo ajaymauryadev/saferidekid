@@ -71,6 +71,27 @@ describe('public data and enquiries', () => {
       expect(failed.status).toBe(503);expect(failed.body).not.toHaveProperty('address');
     } finally {globalThis.fetch=oldFetch;if(oldUrl)process.env.REVERSE_GEOCODER_URL=oldUrl;else delete process.env.REVERSE_GEOCODER_URL;}
   });
+  it('uses the live reverse result for a nearby mapped village and rejects distant names', async()=>{
+    const oldUrl=process.env.REVERSE_GEOCODER_URL,oldFetch=globalThis.fetch;
+    process.env.REVERSE_GEOCODER_URL='https://photon.komoot.io/reverse';
+    const provider=vi.fn().mockResolvedValueOnce({ok:true,json:async()=>({features:[{properties:{name:'Actual Village',osm_value:'village',county:'Test district',state:'Uttar Pradesh'},geometry:{coordinates:[80.8501,28.2501]}}]})}).mockResolvedValueOnce({ok:true,json:async()=>({features:[{properties:{name:'Faraway Village',osm_value:'village'},geometry:{coordinates:[81.5,28.5]}}]})});
+    globalThis.fetch=provider as typeof fetch;
+    try{
+      await new Promise(resolve=>setTimeout(resolve,1150));
+      const nearby=await request(app).post('/api/public/reverse-location').send({latitude:28.25,longitude:80.85});
+      expect(nearby.status).toBe(200);
+      expect(nearby.body).toMatchObject({village:'Actual Village',source:'© OpenStreetMap contributors'});
+      expect(nearby.body.distanceMeters).toBeLessThan(30);
+      const url=new URL(provider.mock.calls[0][0]);
+      expect(url.searchParams.get('lat')).toBe('28.25000');
+      expect(url.searchParams.get('radius')).toBe('3');
+      expect(url.searchParams.getAll('layer')).toEqual(['city','locality']);
+      await new Promise(resolve=>setTimeout(resolve,1150));
+      const distant=await request(app).post('/api/public/reverse-location').send({latitude:28.4,longitude:80.85});
+      expect(distant.status).toBe(404);
+      expect(distant.body).not.toHaveProperty('address');
+    }finally{globalThis.fetch=oldFetch;if(oldUrl)process.env.REVERSE_GEOCODER_URL=oldUrl;else delete process.env.REVERSE_GEOCODER_URL;}
+  });
   it('returns only configured public business fields', async () => {
     const response = await request(app).get('/api/public/business');
     expect(response.status).toBe(200);

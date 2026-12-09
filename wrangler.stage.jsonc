@@ -5,7 +5,9 @@
   "alias": { "mongoose": "./node_modules/mongoose-worker/index.js" },
   "vars": {
     "WEB_ORIGIN": "https://saferidekids-cloudflare-stage.ajaykmaurya-dev.workers.dev",
-    "NODE_ENV": "production"
+    "NODE_ENV": "production",
+    "REVERSE_GEOCODER_URL": "https://photon.komoot.io/reverse",
+    "REVERSE_GEOCODER_FORMAT": "photon"
   },
   "durable_objects": {
     "bindings": [{ "name": "API", "class_name": "SafeRideApi" }]
