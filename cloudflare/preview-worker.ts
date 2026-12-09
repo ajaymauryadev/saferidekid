@@ -52,7 +52,7 @@ export default {
     }
     if (path.startsWith('/socket.io/')) {
       return Response.json(
-        { error: 'Live socket transport is unavailable on this preview.' },
+        { error: 'Live socket transport is unavailable on this deployment.' },
         { status: 503, headers: { 'Cache-Control': 'no-store' } },
       );
     }
