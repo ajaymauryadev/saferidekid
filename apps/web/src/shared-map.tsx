@@ -25,8 +25,10 @@ export default function SharedMap({point=null,device=null,searchCenter=null,labe
     try{instance=new maplibregl.Map({container:host.current,style:mapStyle,center:asLngLat(initialRef.current),zoom:validPoint(point)||validPoint(device)?15:validPoint(searchCenter)?12:9,attributionControl:false,dragRotate:false,pitchWithRotate:false,cooperativeGestures:false});}
     catch{queueMicrotask(()=>setError('Map could not start.'));return;}
     map.current=instance;instance.addControl(new maplibregl.AttributionControl({compact:true}));
-    instance.on('load',()=>{setLoaded(true);setError('');});
-    instance.on('idle',()=>{if(instance.isStyleLoaded()){setError('');setReady(true);}});
+    let baseTileSeen=false;
+    instance.on('sourcedata',event=>{if(event.tile&&!['verified-places','location-accuracy','trip-route'].includes(event.sourceId))baseTileSeen=true;});
+    instance.on('load',()=>setLoaded(true));
+    instance.on('idle',()=>{if(baseTileSeen&&instance.isStyleLoaded()){setError('');setReady(true);}});
     instance.on('error',()=>setError('Map data is temporarily unavailable.'));
     instance.on('click',event=>{if(instance.getLayer('verified-clusters')&&instance.queryRenderedFeatures(event.point,{layers:['verified-clusters']}).length)return;callbacks.current.select?.({latitude:event.lngLat.lat,longitude:event.lngLat.wrap().lng});});
     instance.on('moveend',()=>{const center=instance.getCenter();callbacks.current.onCenter?.({latitude:center.lat,longitude:center.lng});});
