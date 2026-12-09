@@ -42,6 +42,14 @@ export function requireOrigin(webOrigin: string) { return (req: Request, res: Re
 export async function resolveSession(token:unknown) {
   if(typeof token!=='string'||token.length>200||mongoose.connection.readyState!==1)return null;
   const session = await Session.findOne({ tokenHash: digest(token), revokedAt: null, expiresAt: { $gt: new Date() } }).select('+csrfToken');
+  return resolveActiveSession(session);
+}
+export async function resolveSessionById(sessionId:unknown) {
+  if(typeof sessionId!=='string'||!mongoose.isValidObjectId(sessionId)||mongoose.connection.readyState!==1)return null;
+  const session = await Session.findOne({ _id: sessionId, revokedAt: null, expiresAt: { $gt: new Date() } }).select('+csrfToken');
+  return resolveActiveSession(session);
+}
+async function resolveActiveSession(session:InstanceType<typeof Session>|null) {
   if (!session) return null;
   const user = await User.findOne({ _id: session.userId, businessId: session.businessId, status: 'ACTIVE', authVersion: session.authVersion });
   if (!user) return null;

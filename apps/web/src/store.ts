@@ -130,16 +130,66 @@ export const customerApi = api.injectEndpoints({ endpoints: builder => ({
       try{const {data}=await queryFulfilled;if(epoch>0&&epoch===trackingRedactionEpoch(selection))updateCachedData(current=>{if(current.revision===Number.MAX_SAFE_INTEGER)Object.assign(current,mergeTracking(current,data,true));});}catch{/* A failed or older read cannot lift redaction. */}
     },
     async onCacheEntryAdded(selection,{cacheDataLoaded,cacheEntryRemoved,updateCachedData,dispatch,getState}) {
-      let socket: import('socket.io-client').Socket | undefined;
-      let removed=false,joined=false,concealed=false,joinTimer:number|undefined,retryTimer:number|undefined,joinAttempt=0;
+      let socket: import('socket.io-client').Socket | undefined,nativeSocket:WebSocket|undefined;
+      let removed=false,joined=false,concealed=false,joinTimer:number|undefined,retryTimer:number|undefined,checkTimer:number|undefined,joinAttempt=0;
       const key=trackingKey(selection),generation=(getState() as RootState).auth.generation;
       const valid=()=>!removed&&generation===(getState() as RootState).auth.generation;
       const health=(value:boolean)=>{joined=value;if(valid())dispatch(setTrackingJoin({key,joined:value}));};
       const conceal=()=>{if(!valid())return;health(false);concealed=true;markTrackingRedacted(selection);updateCachedData(current=>{Object.assign(current,hideTracking(current));});dispatch(trackingApi.util.updateQueryData('status',{kind:selection.kind,tripId:selection.tripId},current=>{Object.assign(current,hideTracking(current));}));dispatch(trackingApi.util.updateQueryData('active',undefined,current=>{const index=current.findIndex(point=>point.kind===selection.kind&&point.tripId===selection.tripId);if(index>=0)current.splice(index,1);}));};
-      void cacheEntryRemoved.then(()=>{removed=true;joinAttempt++;if(joinTimer)window.clearTimeout(joinTimer);if(retryTimer)window.clearTimeout(retryTimer);socket?.disconnect();if(generation===(getState() as RootState).auth.generation)dispatch(setTrackingJoin({key,joined:false}));});
+      void cacheEntryRemoved.then(()=>{removed=true;joinAttempt++;if(joinTimer)window.clearTimeout(joinTimer);if(retryTimer)window.clearTimeout(retryTimer);if(checkTimer)window.clearInterval(checkTimer);socket?.disconnect();nativeSocket?.close();if(generation===(getState() as RootState).auth.generation)dispatch(setTrackingJoin({key,joined:false}));});
       try {
         await cacheDataLoaded;
-        if (import.meta.env.MODE === 'cloudflare') return;
+        const accept=(raw:unknown)=>{
+          const result=LocationStateSchema.safeParse(raw);
+          if(valid()&&joined&&result.success&&result.data.kind===selection.kind&&result.data.tripId===selection.tripId)updateCachedData(current=>{const chosen=mergeTracking(current,result.data);if(chosen!==current)Object.assign(current,chosen);});
+        };
+        if(import.meta.env.MODE==='cloudflare'){
+          let reconnectDelay=5_000;
+          const connect=()=>{
+            if(!valid()||document.hidden||nativeSocket&&nativeSocket.readyState<2)return;
+            const url=new URL('/api/tracking/live',window.location.href);
+            url.protocol=url.protocol==='https:'?'wss:':'ws:';
+            const live=new WebSocket(url);
+            nativeSocket=live;
+            const attempt=++joinAttempt;
+            live.onopen=()=>{
+              if(!valid()||nativeSocket!==live){live.close();return;}
+              health(false);
+              live.send(JSON.stringify({type:'join',selection}));
+              joinTimer=window.setTimeout(()=>{if(attempt===joinAttempt)live.close();},8_000);
+            };
+            live.onmessage=event=>{
+              if(!valid()||nativeSocket!==live||attempt!==joinAttempt)return;
+              let message:{type?:string;point?:unknown};
+              try{message=JSON.parse(String(event.data));}catch{return;}
+              if(message.type==='snapshot'){
+                if(joinTimer)window.clearTimeout(joinTimer);
+                const verified=LocationStateSchema.safeParse(message.point);
+                if(!verified.success||verified.data.kind!==selection.kind||verified.data.tripId!==selection.tripId){conceal();live.close();return;}
+                health(true);reconnectDelay=5_000;
+                if(concealed){updateCachedData(current=>{Object.assign(current,mergeTracking(current,verified.data,true));});concealed=false;}else accept(message.point);
+              }else if(message.type==='update')accept(message.point);
+              else if(message.type==='revoked'||message.type==='rejected'){
+                conceal();reconnectDelay=30_000;live.close();
+                dispatch(customerApi.util.invalidateTags(['Location','Run','Customer','Student']));
+              }
+            };
+            live.onclose=()=>{
+              if(joinTimer)window.clearTimeout(joinTimer);
+              if(nativeSocket!==live)return;
+              nativeSocket=undefined;joinAttempt++;health(false);
+              if(valid()&&!document.hidden)retryTimer=window.setTimeout(connect,reconnectDelay);
+            };
+            live.onerror=()=>health(false);
+          };
+          const visibility=()=>{if(document.hidden){if(retryTimer)window.clearTimeout(retryTimer);nativeSocket?.close();}else if(valid())connect();};
+          document.addEventListener('visibilitychange',visibility);
+          checkTimer=window.setInterval(()=>{if(valid()&&nativeSocket?.readyState===1)nativeSocket.send(JSON.stringify({type:'check'}));},15_000);
+          connect();
+          await cacheEntryRemoved;
+          document.removeEventListener('visibilitychange',visibility);
+          return;
+        }
         const {io}=await import('socket.io-client');
         if(!valid())return;
         socket=io({
@@ -147,10 +197,6 @@ export const customerApi = api.injectEndpoints({ endpoints: builder => ({
           withCredentials:true,
           autoConnect:!document.hidden
         });
-        const accept=(raw:unknown)=>{
-          const result=LocationStateSchema.safeParse(raw);
-          if(valid()&&joined&&result.success&&result.data.kind===selection.kind&&result.data.tripId===selection.tripId)updateCachedData(current=>{const chosen=mergeTracking(current,result.data);if(chosen!==current)Object.assign(current,chosen);});
-        };
         socket.on('connect',()=>{
           const attempt=++joinAttempt;
           health(false);

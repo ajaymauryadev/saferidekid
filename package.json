@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "concurrently -k -n api,web \"npm run dev -w @saferide/api\" \"npm run dev -w @saferide/web\"",
     "build": "npm run build -w @saferide/shared && npm run build -w @saferide/api && npm run build -w @saferide/web",
+    "build:cloudflare": "npm run build -w @saferide/shared && npm run build -w @saferide/api && npm run build -w @saferide/web -- --mode cloudflare",
     "typecheck": "npm run typecheck -w @saferide/shared && npm run typecheck -w @saferide/api && npm run typecheck -w @saferide/web",
     "lint": "eslint apps packages",
     "test": "vitest run",
