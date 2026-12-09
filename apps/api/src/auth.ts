@@ -3,7 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { compare, hash, setRandomFallback } from 'bcryptjs';
-import { LoginInputSchema, SignupInputSchema, TokenPasswordInputSchema, type Principal, type Role } from '@saferide/shared';
+import { LoginInputSchema, SignupInputSchema, TokenPasswordInputSchema, normalizeMobile, type Principal, type Role } from '@saferide/shared';
 import { Business } from './models.js';
 import { ActionToken, Session, User } from './auth-models.js';
 import {SchoolChild,SchoolSubscription,GuardianStudentLink} from './customer-models.js';
@@ -111,7 +111,7 @@ export function createAuthRouter(webOrigin: string, secure: boolean) {
     const parsed = LoginInputSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: { code: 'VALIDATION_ERROR', message: 'Enter your login ID and password.' } });
     if (mongoose.connection.readyState !== 1) return res.status(503).json({ error: { code: 'SERVICE_UNAVAILABLE', message: 'Account service is unavailable.' } });
-    const identifier = parsed.data.identifier.toLowerCase();
+    const identifier = normalizeMobile(parsed.data.identifier.toLowerCase());
     const key = digest(`${req.ip || 'unknown'}:${identifier}`), now = Date.now();
     const bucket = attempts.get(key);
     if (bucket && bucket.resetAt > now && bucket.count >= 5) return res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Too many attempts. Try again later.' } });

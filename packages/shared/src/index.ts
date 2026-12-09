@@ -42,7 +42,13 @@ export type UrgentRequestInput=z.infer<typeof UrgentRequestInputSchema>;
 export const UrgentRequestViewSchema=z.object({id:z.string(),pickup:z.string(),location:z.object({latitude:z.number().finite().min(-90).max(90),longitude:z.number().finite().min(-180).max(180),accuracy:z.number().finite().min(0).nullable().optional(),source:z.enum(['GPS','MAP']).nullable().optional(),timestamp:z.number().nullable().optional()}).nullable(),phone:z.string(),destination:z.string(),notes:z.string(),status:z.enum(['NEW','CONTACT_ATTEMPTED','ACCEPTED','DECLINED','ASSIGNED']),createdAt:z.string(),contactedAt:z.string().nullable(),acceptedAt:z.string().nullable(),declinedAt:z.string().nullable(),assignedAt:z.string().nullable(),vehicleId:z.string().nullable(),driverId:z.string().nullable(),startAt:z.string().nullable(),endAt:z.string().nullable(),reason:z.string().nullable()});
 export type UrgentRequestView=z.infer<typeof UrgentRequestViewSchema>;
 
-export const MobileSchema = z.string().trim().regex(/^\+[1-9]\d{7,14}$/, 'Use a mobile number with country code, such as +91…');
+export function normalizeMobile(value:string){
+  const trimmed=value.trim(),compact=trimmed.replace(/[\s()-]/g,'');
+  if(/^[6-9]\d{9}$/.test(compact))return `+91${compact}`;
+  if(/^91[6-9]\d{9}$/.test(compact))return `+${compact}`;
+  return /^\+\d+$/.test(compact)?compact:trimmed;
+}
+export const MobileSchema = z.string().transform(normalizeMobile).pipe(z.string().regex(/^\+[1-9]\d{7,14}$/, 'Enter a valid mobile number; +91 is added to 10-digit Indian numbers.'));
 export const PasswordSchema = z.string().min(12, 'Use at least 12 characters.').max(128);
 export const SignupInputSchema = z.object({
   name: z.string().trim().min(2).max(100), mobile: MobileSchema,

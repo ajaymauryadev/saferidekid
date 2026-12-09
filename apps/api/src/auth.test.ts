@@ -30,9 +30,10 @@ describe('one server-derived identity and private provisioning', () => {
   it('registers one customer, establishes a cookie session, and rejects duplicates without echoing account details', async () => {
     const missingConsent = await request(app).post('/api/auth/signup').set('Origin', origin).send({ name: 'Customer One', mobile: '+919100000001', password: 'LongCustomerPassword1!' });
     expect(missingConsent.status).toBe(400);
-    const signup = await customer.post('/api/auth/signup').set('Origin', origin).send({ name: 'Customer One', mobile: '+919100000001', email: 'customer@example.com', password: 'LongCustomerPassword1!', acceptTerms: true, acceptPrivacy: true });
+    const signup = await customer.post('/api/auth/signup').set('Origin', origin).send({ name: 'Customer One', mobile: '9100000001', email: 'customer@example.com', password: 'LongCustomerPassword1!', acceptTerms: true, acceptPrivacy: true });
     expect(signup.status).toBe(201);
     expect(signup.body.user.role).toBe('CUSTOMER');
+    expect(signup.body.user.mobile).toBe('+919100000001');
     expect(signup.body.user.contactVerified).toBe(false);
     expect(signup.body.user).not.toHaveProperty('passwordHash');
     expect(signup.headers['set-cookie'][0]).toMatch(/HttpOnly.*SameSite=Lax/);
@@ -67,7 +68,7 @@ describe('one server-derived identity and private provisioning', () => {
     const created = await bootstrapOwner({ name: 'Owner One', mobile: '+919100000002', password: 'LongOwnerPassword1!' });
     ownerId = String(created._id);
     await expect(bootstrapOwner({ name: 'Another Owner', mobile: '+919100000003', password: 'LongOwnerPassword2!' })).rejects.toThrow('one-time');
-    const login = await owner.post('/api/auth/login').set('Origin', origin).send({ identifier: '+919100000002', password: 'LongOwnerPassword1!' });
+    const login = await owner.post('/api/auth/login').set('Origin', origin).send({ identifier: '9100000002', password: 'LongOwnerPassword1!' });
     expect(login.status).toBe(200);
     expect(login.body.user.role).toBe('OWNER');
     ownerCsrf = login.body.csrfToken;
