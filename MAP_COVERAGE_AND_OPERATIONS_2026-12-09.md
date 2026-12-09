@@ -2,36 +2,42 @@
 
 ## Implementation and audit
 
-- Booking, urgent pickup, and vehicle tracking now use one lazily loaded MapLibre renderer with the OpenFreeMap Liberty vector style. The renderer updates markers in place; a vehicle observation does not create a new map. Tap or drag selects a proposed pin. Pan, zoom, recenter, and GPS recenter do not confirm a booking point.
+- Booking, urgent pickup, and vehicle tracking share one MapLibre renderer. The staged build now uses a small road-and-place style over the same OpenFreeMap vector source. The renderer updates markers in place; a vehicle observation does not create a new map. Tap or drag selects a proposed pin. Pan, zoom, recenter, and GPS recenter do not confirm a booking point.
 - The previous Leaflet components directly requested `tile.openstreetmap.org`, which is a community service with limited capacity. The urgent manual map previously had no initial viewport without GPS, so it rendered no map. It now starts at a clearly labelled regional overview, not a claimed user location.
 - Public forward lookup checks verified local places first. Production external lookup requires `PLACE_SEARCH_URL`. Reverse lookup remains optional via `REVERSE_GEOCODER_URL`; a missing result never becomes a GPS fix. The existing booking distance adapter remains optional ORS and manual owner quotation. No route is guessed from straight-line distance.
 - The Android driver app continues to enforce its consent, assignment, and freshness policy. It does not consume map tiles. There is no service worker or tile precache in `apps/web`; standard browser HTTP caching applies.
-- Business-scoped `MapPlace` records support village/town/school/stop/landmark, Hindi and alternative names, postal code, coordinates, source, verification status and date. Owner CRUD is available on **More**. Coordinate edits reset verification to pending. Public map/search endpoints expose only verified records. No fixed place coordinates were imported from the read-only HTML simulation.
+- Business-scoped `MapPlace` records support village/town/school/stop/landmark, Hindi and alternative names, postal code, coordinates, source, verification status and date. Owner CRUD is available on **More**. Coordinate edits reset verification to pending. Public map/search endpoints expose only verified records. Maps now show a short verified-place button list while vector tiles load; tapping a name only centers the map and never confirms a pickup. No fixed place coordinates were imported from the read-only HTML simulation.
 
 ## Coverage checks
 
-The checked identities below come from OSM place nodes returned by Photon on 9 December 2026, with county/state/postal metadata checked against the intended locality. The seed is idempotent and does not overwrite owner edits. It has **not been run against production** because no MongoDB instance was available in this workspace. Run `npx tsx apps/api/src/seed-map-places.ts` after configuring the primary business and `MONGODB_URI`.
+The checked identities below come from OSM place nodes returned by Photon on 9 December 2026, with county/state/postal metadata checked against the intended locality. The seed is idempotent and does not overwrite owner edits. It was run against the `saferide_preview` staging database on 9 December 2026; the staged `/api/public/places` endpoint then returned all five verified records. It has **not been run against production**. For another environment, run `npx tsx apps/api/src/seed-map-places.ts` after configuring the primary business and `MONGODB_URI`.
 
 | Place | Evidence | Registry decision |
 | --- | --- | --- |
-| Nighasan | OSM node 245764684, town, Nighasan, UP, 262903 | Seeded on migration |
-| Singahi | OSM node 245764944, village, Nighasan, UP, 262905 | Seeded on migration |
-| Tikunia | OSM node 245765211, village, Nighasan, UP, 262906 | Seeded on migration |
-| Palia Kalan | OSM node 245765361, town, Palia, UP, 262902 | Seeded on migration |
-| Lakhimpur | OSM node 1193155059, city, Lakhimpur, UP, 262701 | Seeded on migration |
+| Nighasan | OSM node 245764684, town, Nighasan, UP, 262903 | Seeded on staging |
+| Singahi | OSM node 245764944, village, Nighasan, UP, 262905 | Seeded on staging |
+| Tikunia | OSM node 245765211, village, Nighasan, UP, 262906 | Seeded on staging |
+| Palia Kalan | OSM node 245765361, town, Palia, UP, 262902 | Seeded on staging |
+| Lakhimpur | OSM node 1193155059, city, Lakhimpur, UP, 262701 | Seeded on staging |
 | Lalpur near Nighasan | A Lalpur gram panchayat appears in Nighasan sources, but Photon did not return a uniquely identifiable Lalpur place point. Lalapur is a separate name. | No coordinates seeded; owner must verify a specific point |
 
-The headless Chrome smoke run on a 390 px viewport received HTTP 200 for Liberty style, OpenFreeMap vector tiles, sprites and Noto glyphs at the regional overview. It rendered the regional road network and Nighasan label. Screenshots at approximate zoom 9, 12, and 15 are saved as `map-coverage-zoom*.png`. This verifies network and map rendering at these levels, not completeness of every rural road, school, or village. Such features depend on mapped OSM data; changing tile providers cannot create missing geography. The local verified overlay supplies independent labels after migration.
+The earlier headless Chrome smoke run on a 390 px viewport received HTTP 200 for Liberty style, OpenFreeMap vector tiles, sprites and Noto glyphs at the regional overview. The 9 December staged rerun used the smaller style, rendered Nighasan and Singahi labels and roads, and showed the five verified names as buttons. The new staged screenshots are `docs/cloudflare-stage-map-zoom9.png` and `docs/cloudflare-stage-map-zoom12.png`. These verify the staged map, not completeness of every rural road, school, or village. Such features depend on mapped OSM data; changing tile providers cannot create missing geography.
 
-The prior Leaflet map and the new OpenFreeMap map both derive geography from OpenStreetMap. MapLibre gives this project vector label styling, Hindi glyph support, clustered business labels, and marker updates without rebuilding the map. Its WebGL bundle is larger than Leaflet's raster renderer, so it remains lazy loaded. The available browser evidence confirms OpenFreeMap rendering at three zooms; it does not establish that its source has more villages or roads than the old OSM raster layer.
+The prior Leaflet map and the OpenFreeMap map both derive geography from OpenStreetMap. MapLibre gives this project vector label styling, Hindi glyph support, clustered business labels, and marker updates without rebuilding the map. Its WebGL bundle is larger than Leaflet's raster renderer. The staged browser evidence confirms OpenFreeMap rendering at regional and village zooms; it does not establish that its source has more villages or roads than the old OSM raster layer.
 
 Automated verification: `npm run build` and `npm run typecheck` passed. The existing 29-file suite passed 150 tests after correcting an older saved-point test to match the existing GPS accuracy contract; the new owner place registry test passed separately. `scripts/map-smoke.mjs` confirmed vector tile loading and manual selection without GPS. `scripts/map-recovery-smoke.mjs` blocked the first style request and confirmed a successful retry. Full repository lint still reports five pre-existing findings, including one in the generated Android test report; lint on the changed implementation files other than the pre-existing `pickup-location.ts` finding passed.
+
+## Cloudflare staging check — 9 December 2026
+
+- Deployed the built web and API to `saferidekids-cloudflare-stage` at [the staging URL](https://saferidekids-cloudflare-stage.ajaykmaurya-dev.workers.dev), Worker version `1b0137b2-e4dc-4d09-ac56-6fe5ea4cf360`. The separate `saferidekids-preview` Worker was not changed. `/api/public/places` returned the five verified local names with a 60-second public cache header; each name was returned by `/api/public/place-search`.
+- The current `scripts/cloudflare-stage-map-smoke.mjs` run in 390 px headless Chrome passed: urgent form ready in **2.27 s**, verified-place buttons visible **1.31 s after opening the map**, first vector tile **1.13 s**, and full map idle/render state **13.30 s**. Regional and Singahi zoom screenshots show roads and labels. The map had no page error, manual pin selection worked, and nine vector tile responses returned 200. Aborted tile requests during zoom are expected; the browser emitted software WebGL `ReadPixels` performance warnings.
+- The small style avoids a separate style and sprite request and draws ten basemap layers. The browser test shows faster access to verified names, but **13.30 s for full headless WebGL readiness is still slow**. No physical-device or representative mobile-network timing was available, so a fast map on those devices is not established. The Cloudflare staging Worker still returns 503 for `/socket.io/`; this check does not verify authenticated live GPS tracking.
 
 ## Providers and capacity
 
 | Function | Default | Production fallback |
 | --- | --- | --- |
-| Basemap | OpenFreeMap Liberty, configurable with `VITE_MAP_STYLE_URL` | Another licensed MapLibre style, with its HTTPS resource origins in `MAP_RESOURCE_ORIGINS` |
+| Basemap | Small road-and-place style using OpenFreeMap vector tiles, configurable with `VITE_MAP_STYLE_URL` | Another licensed MapLibre style, with its HTTPS resource origins in `MAP_RESOURCE_ORIGINS` |
 | Forward geocoding | Verified local registry; development uses Photon demo | Configure `PLACE_SEARCH_URL` for a suitable hosted or self-hosted Photon endpoint |
 | Reverse geocoding | Optional, disabled without configuration | Configure `REVERSE_GEOCODER_URL` and optional key; typed address remains usable |
 | Routing/distance | Existing optional ORS quotation adapter | Owner enters and cites a manual road distance; no invented route |

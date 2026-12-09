@@ -30,8 +30,11 @@ try{
   assert.equal(documentResponse.status(),200);
   const mapRequestedAt=Date.now();
   const firstTile=page.waitForResponse(response=>response.url().endsWith('.pbf')&&response.status()===200,{timeout:25000});
+  const placesReady=page.locator('.sr-map-places button').first().waitFor({timeout:25000});
   await page.locator('.urgent-form button').filter({hasText:/map|नक्शे/}).first().click();
   await page.locator('.sr-map canvas').waitFor({timeout:20000});
+  await placesReady;
+  const placesVisibleMs=Date.now()-mapRequestedAt;
   await firstTile;
   await page.locator('[data-map-ready="true"]').waitFor({timeout:40000});
   const mapReadyMs=Date.now()-mapRequestedAt;
@@ -43,6 +46,10 @@ try{
   await page.locator('.sr-map-places button').filter({hasText:'Singahi'}).click();
   await page.waitForTimeout(2000);
   await page.locator('.sr-map').screenshot({path:'docs/cloudflare-stage-map-zoom12.png'});
+  const box=await page.locator('.sr-map').boundingBox();
+  assert(box);
+  await page.mouse.click(box.x+box.width/2,box.y+box.height/2);
+  await page.getByText('नक्शे का पिन चुना गया').waitFor({timeout:5000});
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({origin,verifiedPlaces:expected,formReadyMs,firstTileMs,mapReadyMs,successfulVectorTiles:tiles.length,pageErrors:errors,warnings,failures,resources:resources.map(item=>({...item,at:item.at-mapRequestedAt}))}));
+  console.log(JSON.stringify({origin,verifiedPlaces:expected,formReadyMs,placesVisibleMs,firstTileMs,mapReadyMs,successfulVectorTiles:tiles.length,manualPinSelected:true,pageErrors:errors,warnings,failures,resources:resources.map(item=>({...item,at:item.at-mapRequestedAt}))}));
 }finally{await browser.close();}
