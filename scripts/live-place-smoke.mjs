@@ -9,7 +9,8 @@ try{
   await page.goto(`${process.env.SMOKE_BASE_URL||'http://127.0.0.1:5173'}/urgent`,{waitUntil:'domcontentloaded'});
   await page.locator('.urgent-form').waitFor();
   await page.locator('.urgent-location').click();
-  await page.getByText(/Nearby mapped place: Nighasan|GPS के पास नक्शे पर दर्ज जगह: Nighasan/).waitFor({timeout:30000});
+  try{await page.getByText(/Nearby mapped place: Nighasan|GPS के पास नक्शे पर दर्ज जगह: Nighasan/).waitFor({timeout:30000});}
+  catch(error){console.error((await page.locator('body').innerText()).slice(-1600));throw error;}
   await page.locator('[data-map-ready="true"]').waitFor({timeout:40000});
   assert.equal(await page.locator('.sr-map-places').count(),0,'database place buttons appeared on the live map');
   assert.equal(await page.locator('.sr-map-error').count(),0,'map reported an error');

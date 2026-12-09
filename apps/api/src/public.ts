@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import { EnquiryInputSchema, publicServices, type PublicBusiness, type PublicVehicle } from '@saferide/shared';
+import { EnquiryInputSchema, publicServices, NearbyVillagesResponseSchema, type NearbyVillage, type PublicBusiness, type PublicVehicle } from '@saferide/shared';
 import { Business, Enquiry, Vehicle } from './models.js';
 import { User } from './auth-models.js';
 import { deliver } from './notifications.js';
@@ -18,6 +18,9 @@ let lastReverseRequestAt = 0;
 type PlaceResult={latitude:number;longitude:number;label:string;attribution:string};
 const placeCache=new Map<string,{results:PlaceResult[];expiresAt:number}>();
 let lastPlaceRequestAt = 0;
+const nearbyVillageCache=new Map<string,{villages:NearbyVillage[];dataDate:string|null;expiresAt:number}>();
+let lastNearbyVillageRequestAt=0;
+function villageDistance(a:{latitude:number;longitude:number},b:{latitude:number;longitude:number}){const radians=Math.PI/180,dl=(a.longitude-b.longitude)*radians,dp=(a.latitude-b.latitude)*radians;const h=Math.sin(dp/2)**2+Math.cos(a.latitude*radians)*Math.cos(b.latitude*radians)*Math.sin(dl/2)**2;return Math.round(12_742_000*Math.atan2(Math.sqrt(h),Math.sqrt(1-h)));}
 
 function dbReady() { return mongoose.connection.readyState === 1; }
 function unavailable(res: { status: (code: number) => { json: (body: unknown) => unknown } }) {
@@ -34,6 +37,42 @@ function allowedServices(type: string, services: string[]): string[] {
   return services.filter(id => allowed.includes(id));
 }
 publicRouter.get('/services', (_req, res) => res.json(publicServices));
+publicRouter.post('/nearby-villages',async(req,res)=>{
+  res.setHeader('Cache-Control','private, no-store');
+  const {latitude,longitude}=req.body??{};
+  if(typeof latitude!=='number'||typeof longitude!=='number'||!Number.isFinite(latitude)||!Number.isFinite(longitude)||Math.abs(latitude)>90||Math.abs(longitude)>180)return res.status(400).json({error:{code:'INVALID_LOCATION',message:'A valid GPS point is required.'}});
+  const cacheKey=`${latitude.toFixed(3)},${longitude.toFixed(3)}`;
+  const cached=nearbyVillageCache.get(cacheKey);
+  if(cached&&cached.expiresAt>Date.now()){
+    const villages=cached.villages.map(village=>({...village,distanceMeters:villageDistance({latitude,longitude},village)})).filter(village=>village.distanceMeters<=12_000).sort((a,b)=>a.distanceMeters-b.distanceMeters).slice(0,12);
+    return res.json(NearbyVillagesResponseSchema.parse({source:'LGD',dataDate:cached.dataDate,villages}));
+  }
+  if(Date.now()-lastNearbyVillageRequestAt<1200)return res.status(429).json({error:{code:'LOOKUP_BUSY',message:'Nearby village lookup is busy. Try again shortly.'}});
+  lastNearbyVillageRequestAt=Date.now();
+  try{
+    const url=new URL('https://bharatlas.com/api/v1/nearby');
+    url.searchParams.set('lat',latitude.toFixed(3));url.searchParams.set('lng',longitude.toFixed(3));url.searchParams.set('layer','lgd_villages');url.searchParams.set('radius_km','12');url.searchParams.set('limit','40');
+    const response=await fetch(url,{headers:{Accept:'application/json','User-Agent':'SafeRide/0.1 (consented nearby village lookup)'},signal:AbortSignal.timeout(7000)});
+    if(!response.ok)throw new Error('Village source unavailable');
+    const body:unknown=await response.json();
+    const features=typeof body==='object'&&body&&'features' in body&&Array.isArray(body.features)?body.features:[];
+    const unique=new Map<string,NearbyVillage>();let dataDate:string|null=null;
+    for(const feature of features.slice(0,40)){
+      const p=feature?.properties??{},lat=feature?._lat,lon=feature?._lng;
+      const name=typeof p.lgd_name==='string'?p.lgd_name.trim().slice(0,120):'';
+      if(!name||p.lgd_status&&p.lgd_status!=='current'||typeof lat!=='number'||typeof lon!=='number'||!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)continue;
+      const distanceMeters=villageDistance({latitude,longitude},{latitude:lat,longitude:lon});
+      if(distanceMeters>12_000)continue;
+      const id=String(p.vil_lgd??`${name}:${lat.toFixed(5)}:${lon.toFixed(5)}`);
+      if(!unique.has(id))unique.set(id,{id,name,latitude:lat,longitude:lon,distanceMeters});
+      if(!dataDate&&typeof p.lgd_date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(p.lgd_date))dataDate=p.lgd_date;
+    }
+    const villages=[...unique.values()].sort((a,b)=>a.distanceMeters-b.distanceMeters||a.name.localeCompare(b.name));
+    if(nearbyVillageCache.size>=500)nearbyVillageCache.delete(nearbyVillageCache.keys().next().value!);
+    nearbyVillageCache.set(cacheKey,{villages,dataDate,expiresAt:Date.now()+60*60_000});
+    return res.json(NearbyVillagesResponseSchema.parse({source:'LGD',dataDate,villages:villages.slice(0,12)}));
+  }catch{return res.status(503).json({error:{code:'LOOKUP_UNAVAILABLE',message:'Nearby village source is unavailable. Map labels may still appear.'}});}
+});
 publicRouter.get('/place-search', async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-store');
   const query = typeof req.query.q === 'string' ? req.query.q.trim().replace(/\s+/g, ' ') : '';

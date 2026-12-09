@@ -43,7 +43,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const path = new URL(request.url).pathname;
     if (path.startsWith('/api/')) {
-      const response = await env.API.getByName('primary-v2').fetch(request);
+      const response = await env.API.getByName('primary-v3').fetch(request);
       const result = new Response(response.body, response);
       result.headers.set('Cache-Control', request.method === 'GET' && path === '/api/public/places'
         ? 'public, max-age=60'

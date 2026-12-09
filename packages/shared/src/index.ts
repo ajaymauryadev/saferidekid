@@ -21,6 +21,9 @@ export const PublicBusinessSchema = z.object({ name: z.string(), contactName: z.
 export type PublicBusiness = z.infer<typeof PublicBusinessSchema>;
 export const PublicVehicleSchema = z.object({ id: z.string(), name: z.string(), type: z.enum(['PASSENGER_VAN', 'CAR', 'GOODS_PICKUP']), seats: z.number().int().positive().nullable(), imageUrl: z.string().nullable(), services: z.array(z.string()) });
 export type PublicVehicle = z.infer<typeof PublicVehicleSchema>;
+export const NearbyVillageSchema=z.object({id:z.string().min(1).max(100),name:z.string().min(1).max(120),latitude:z.number().finite().min(-90).max(90),longitude:z.number().finite().min(-180).max(180),distanceMeters:z.number().int().min(0).max(12_000)});
+export const NearbyVillagesResponseSchema=z.object({source:z.literal('LGD'),dataDate:z.string().nullable(),villages:z.array(NearbyVillageSchema).max(12)});
+export type NearbyVillage=z.infer<typeof NearbyVillageSchema>;
 export const EnquiryInputSchema = z.object({
   name: z.string().trim().min(2, 'Enter your name.').max(100),
   phone: z.string().trim().regex(/^\+?[0-9][0-9\s-]{8,17}$/, 'Enter a reachable phone number.'),
