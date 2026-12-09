@@ -2,7 +2,8 @@ import type {LocationState} from '@saferide/shared';
 
 export type TrackingDisplay='LIVE'|'APPROXIMATE'|'DELAYED'|'STALE'|'GPS_UNAVAILABLE'|'SIGNAL_LOST'|'SHARING_STOPPED';
 export function acceptedPosition(point:LocationState):[number,number]|null{
-  if(!point.sharing||point.trackingPermission!=='ACTIVE'||point.locationAvailability!=='AVAILABLE'||!point.observedAt||point.latitude==null||point.longitude==null||point.accuracy==null)return null;
+  if(!point.sharing||point.trackingPermission!=='ACTIVE'||point.tripLifecycle!=='ACTIVE'||point.locationAvailability!=='AVAILABLE'||!point.observedAt||!point.receivedAt||point.latitude==null||point.longitude==null||point.accuracy==null)return null;
+  if(!Number.isFinite(Date.parse(point.observedAt))||!Number.isFinite(Date.parse(point.receivedAt)))return null;
   if(!Number.isFinite(point.latitude)||!Number.isFinite(point.longitude)||Math.abs(point.latitude)>90||Math.abs(point.longitude)>180||!Number.isFinite(point.accuracy)||point.accuracy<=0)return null;
   return [point.latitude,point.longitude];
 }
@@ -14,7 +15,7 @@ export function trackingDisplay(point:LocationState,now:number):TrackingDisplay{
   const elapsed=now-observed;
   if(point.connectivity==='LOST')return 'SIGNAL_LOST';
   if(!Number.isFinite(observed)||elapsed< -1000||elapsed>60_000||point.observationFreshness==='STALE')return 'STALE';
-  if(elapsed>15_000||point.observationFreshness==='DELAYED')return 'DELAYED';
+  if(elapsed>Math.min(point.freshnessMs,15_000)||point.observationFreshness==='DELAYED')return 'DELAYED';
   if(point.connectivity!=='CONNECTED'||point.gpsQuality!=='GOOD'||point.accuracy!>50||point.state!=='FRESH')return 'APPROXIMATE';
   return 'LIVE';
 }

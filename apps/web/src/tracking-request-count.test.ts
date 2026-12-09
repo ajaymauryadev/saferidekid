@@ -3,13 +3,13 @@ import {trackingPollMs} from './tracking-cache';
 
 vi.mock('socket.io-client',()=>({io:()=>({on:()=>{},disconnect:()=>{}})}));
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();vi.restoreAllMocks();});
-it('uses one reconciliation read per minute when joined and three fallback reads when unjoined',async()=>{
+it('counts joined reconciliation, fallback polling and hidden-page requests over one minute',async()=>{
   vi.useFakeTimers();
   vi.stubGlobal('document',{hidden:false,addEventListener:()=>{},removeEventListener:()=>{}});
   vi.stubGlobal('window',{clearTimeout,setTimeout});
   const NativeRequest=Request;
   vi.stubGlobal('Request',class extends NativeRequest{constructor(input:RequestInfo|URL,init?:RequestInit){super(typeof input==='string'&&input.startsWith('/')?`http://test.local${input}`:input,init);}});
-  const response={freshnessMs:15000,kind:'run',tripId:'trip',vehicleId:'vehicle',state:'NO_LOCATION',latitude:null,longitude:null,accuracy:null,speed:null,heading:null,observedAt:null,receivedAt:null,heartbeatAt:null,connectivity:'UNKNOWN',trackingPermission:'STOPPED',locationAvailability:'NO_FIX',gpsQuality:'UNKNOWN',observationFreshness:'NONE',tripLifecycle:'ACTIVE',revision:0,sessionId:null,sharing:false};
+  const response={freshnessMs:15000,kind:'run',tripId:'trip',vehicleId:'vehicle',state:'NO_LOCATION',latitude:null,longitude:null,accuracy:null,speed:null,heading:null,observedAt:null,receivedAt:null,heartbeatAt:null,leaseUntil:null,connectivity:'UNKNOWN',trackingPermission:'STOPPED',locationAvailability:'NO_FIX',gpsQuality:'UNKNOWN',observationFreshness:'NONE',tripLifecycle:'ACTIVE',revision:0,sessionId:null,sharing:false};
   const fetch=vi.fn(async()=>new Response(JSON.stringify(response),{status:200,headers:{'content-type':'application/json'}}));vi.stubGlobal('fetch',fetch);
   const {customerApi,trackingApi,store,api}=await import('./store');
   const healthy=store.dispatch(customerApi.endpoints.location.initiate({kind:'run',tripId:'trip'},{subscriptionOptions:{pollingInterval:trackingPollMs(true,true)}}));
@@ -20,4 +20,7 @@ it('uses one reconciliation read per minute when joined and three fallback reads
   healthy.unsubscribe();store.dispatch(api.util.resetApiState());fetch.mockClear();
   const fallback=store.dispatch(customerApi.endpoints.location.initiate({kind:'run',tripId:'trip'},{subscriptionOptions:{pollingInterval:trackingPollMs(false,true)}}));
   await fallback.unwrap();await vi.advanceTimersByTimeAsync(60_100);expect(fetch).toHaveBeenCalledTimes(4);fallback.unsubscribe();store.dispatch(api.util.resetApiState());
+  fetch.mockClear();
+  const hidden=store.dispatch(customerApi.endpoints.location.initiate({kind:'run',tripId:'trip'},{subscriptionOptions:{pollingInterval:trackingPollMs(false,false)}}));
+  await hidden.unwrap();await vi.advanceTimersByTimeAsync(60_100);expect(fetch).toHaveBeenCalledTimes(1);hidden.unsubscribe();store.dispatch(api.util.resetApiState());
 });

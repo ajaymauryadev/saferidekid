@@ -8,7 +8,7 @@ import {UrgentRequestViewSchema,type UrgentRequestView,type UrgentRequestInput} 
 import {PaymentViewSchema,type PaymentView,PaymentInputSchema} from '@saferide/shared';
 import {OwnerOverviewSchema,OwnerCustomerPageSchema,type OwnerOverview,type OwnerCustomer} from '@saferide/shared';
 import {StudentHomeSchema,StudentAccessViewSchema,type StudentHome,type StudentAccessView} from '@saferide/shared';
-import {hideTracking,mergeTracking,trackingKey,trackingTransport,type TrackingSelection} from './tracking-cache';
+import {hideTracking,markTrackingRedacted,mergeTracking,trackingKey,trackingRedactionEpoch,trackingTransport,type TrackingSelection} from './tracking-cache';
 
 const authSlice = createSlice({ name: 'auth', initialState: { csrfToken: '',principal:'',generation:0 }, reducers: { setAuthenticated: (state, action: PayloadAction<{csrfToken:string;principal:string}>) => { if(state.principal&&state.principal!==action.payload.principal)state.generation++;state.csrfToken=action.payload.csrfToken;state.principal=action.payload.principal; }, clearAuth: (state) => { state.csrfToken = '';state.principal='';state.generation++; } } });
 export const { setAuthenticated, clearAuth } = authSlice.actions;
@@ -125,14 +125,18 @@ export const ownerControlApi=api.injectEndpoints({endpoints:b=>({
 export const customerApi = api.injectEndpoints({ endpoints: builder => ({
   dashboard: builder.query<CustomerDashboard, void>({ query: () => '/customer/dashboard', transformResponse: (value: unknown) => CustomerDashboardSchema.parse(value), providesTags: ['Customer'] }),
   location: builder.query<LocationState,TrackingSelection>({ query: ({kind,tripId,childId}) => `/tracking/${kind}/${tripId}${childId?`?childId=${childId}`:''}`,transformResponse:(value:unknown)=>LocationStateSchema.parse(value),merge:(current,incoming)=>{const chosen=mergeTracking(current,incoming);if(chosen!==current)Object.assign(current,chosen);},keepUnusedDataFor:0,
+    async onQueryStarted(selection,{queryFulfilled,updateCachedData}){
+      const epoch=trackingRedactionEpoch(selection);
+      try{const {data}=await queryFulfilled;if(epoch>0&&epoch===trackingRedactionEpoch(selection))updateCachedData(current=>{if(current.revision===Number.MAX_SAFE_INTEGER)Object.assign(current,mergeTracking(current,data,true));});}catch{/* A failed or older read cannot lift redaction. */}
+    },
     async onCacheEntryAdded(selection,{cacheDataLoaded,cacheEntryRemoved,updateCachedData,dispatch,getState}) {
       let socket: import('socket.io-client').Socket | undefined;
-      let removed=false,joined=false,concealed=false,joinTimer:number|undefined,retryTimer:number|undefined;
+      let removed=false,joined=false,concealed=false,joinTimer:number|undefined,retryTimer:number|undefined,joinAttempt=0;
       const key=trackingKey(selection),generation=(getState() as RootState).auth.generation;
       const valid=()=>!removed&&generation===(getState() as RootState).auth.generation;
       const health=(value:boolean)=>{joined=value;if(valid())dispatch(setTrackingJoin({key,joined:value}));};
-      const conceal=()=>{if(!valid())return;health(false);concealed=true;updateCachedData(current=>{Object.assign(current,hideTracking(current));});};
-      void cacheEntryRemoved.then(()=>{removed=true;if(joinTimer)window.clearTimeout(joinTimer);if(retryTimer)window.clearTimeout(retryTimer);socket?.disconnect();if(generation===(getState() as RootState).auth.generation)dispatch(setTrackingJoin({key,joined:false}));});
+      const conceal=()=>{if(!valid())return;health(false);concealed=true;markTrackingRedacted(selection);updateCachedData(current=>{Object.assign(current,hideTracking(current));});dispatch(trackingApi.util.updateQueryData('status',{kind:selection.kind,tripId:selection.tripId},current=>{Object.assign(current,hideTracking(current));}));dispatch(trackingApi.util.updateQueryData('active',undefined,current=>{const index=current.findIndex(point=>point.kind===selection.kind&&point.tripId===selection.tripId);if(index>=0)current.splice(index,1);}));};
+      void cacheEntryRemoved.then(()=>{removed=true;joinAttempt++;if(joinTimer)window.clearTimeout(joinTimer);if(retryTimer)window.clearTimeout(retryTimer);socket?.disconnect();if(generation===(getState() as RootState).auth.generation)dispatch(setTrackingJoin({key,joined:false}));});
       try {
         await cacheDataLoaded;
         if (import.meta.env.MODE === 'cloudflare') return;
@@ -147,12 +151,27 @@ export const customerApi = api.injectEndpoints({ endpoints: builder => ({
           const result=LocationStateSchema.safeParse(raw);
           if(valid()&&joined&&result.success&&result.data.kind===selection.kind&&result.data.tripId===selection.tripId)updateCachedData(current=>{const chosen=mergeTracking(current,result.data);if(chosen!==current)Object.assign(current,chosen);});
         };
-        socket.on('connect',()=>{health(false);if(joinTimer)window.clearTimeout(joinTimer);joinTimer=window.setTimeout(()=>{health(false);socket?.disconnect();retryTimer=window.setTimeout(()=>{if(valid()&&!document.hidden)socket?.connect();},20_000);},8000);socket?.emit('tracking:join',selection,(reply:{ok:boolean;point?:unknown})=>{if(joinTimer)window.clearTimeout(joinTimer);if(!valid()||!socket?.connected)return;if(!reply.ok){conceal();socket.disconnect();retryTimer=window.setTimeout(()=>{if(valid()&&!document.hidden)socket?.connect();},30_000);dispatch(customerApi.util.invalidateTags(['Location']));return;}const verified=LocationStateSchema.safeParse(reply.point);if(!verified.success||verified.data.kind!==selection.kind||verified.data.tripId!==selection.tripId){health(false);socket.disconnect();retryTimer=window.setTimeout(()=>{if(valid()&&!document.hidden)socket?.connect();},20_000);return;}health(true);if(concealed){const point=verified;if(point.success&&point.data.kind===selection.kind&&point.data.tripId===selection.tripId){updateCachedData(current=>{Object.assign(current,mergeTracking(current,point.data,true));});concealed=false;}}else accept(reply.point);});});
-        socket.on('disconnect',()=>health(false));
-        socket.on('connect_error',()=>health(false));
+        socket.on('connect',()=>{
+          const attempt=++joinAttempt;
+          health(false);
+          if(joinTimer)window.clearTimeout(joinTimer);
+          if(retryTimer)window.clearTimeout(retryTimer);
+          joinTimer=window.setTimeout(()=>{if(attempt!==joinAttempt)return;health(false);socket?.disconnect();retryTimer=window.setTimeout(()=>{if(valid()&&!document.hidden)socket?.connect();},20_000);},8000);
+          socket?.emit('tracking:join',selection,(reply:{ok:boolean;point?:unknown})=>{
+            if(attempt!==joinAttempt||!valid()||!socket?.connected)return;
+            if(joinTimer)window.clearTimeout(joinTimer);
+            if(!reply.ok){conceal();socket.disconnect();retryTimer=window.setTimeout(()=>{if(valid()&&!document.hidden)socket?.connect();},30_000);dispatch(customerApi.util.invalidateTags(['Location']));return;}
+            const verified=LocationStateSchema.safeParse(reply.point);
+            if(!verified.success||verified.data.kind!==selection.kind||verified.data.tripId!==selection.tripId){conceal();socket.disconnect();retryTimer=window.setTimeout(()=>{if(valid()&&!document.hidden)socket?.connect();},20_000);return;}
+            health(true);
+            if(concealed){updateCachedData(current=>{Object.assign(current,mergeTracking(current,verified.data,true));});concealed=false;}else accept(reply.point);
+          });
+        });
+        socket.on('disconnect',()=>{joinAttempt++;health(false);});
+        socket.on('connect_error',()=>{joinAttempt++;health(false);});
         socket.on('tracking:update',accept);
-        socket.on('tracking:revoked',()=>{if(!valid())return;conceal();socket?.disconnect();retryTimer=window.setTimeout(()=>{if(valid()&&!document.hidden)socket?.connect();},30_000);dispatch(customerApi.util.invalidateTags(['Location','Run','Customer','Student']));});
-        const visibility=()=>{if(document.hidden){health(false);if(retryTimer)window.clearTimeout(retryTimer);socket?.disconnect();}else if(valid())socket?.connect();};
+        socket.on('tracking:revoked',()=>{if(!valid())return;joinAttempt++;conceal();socket?.disconnect();retryTimer=window.setTimeout(()=>{if(valid()&&!document.hidden)socket?.connect();},30_000);dispatch(customerApi.util.invalidateTags(['Location','Run','Customer','Student']));});
+        const visibility=()=>{if(document.hidden){joinAttempt++;health(false);if(retryTimer)window.clearTimeout(retryTimer);socket?.disconnect();}else if(valid())socket?.connect();};
         document.addEventListener('visibilitychange',visibility);
         await cacheEntryRemoved;
         document.removeEventListener('visibilitychange',visibility);
@@ -163,9 +182,13 @@ export const customerApi = api.injectEndpoints({ endpoints: builder => ({
 }) });
 function hideTripTracking(dispatch:typeof store.dispatch,getState:()=>unknown,kind:'run'|'booking',tripId:string){
   for(const entry of api.util.selectInvalidatedBy(getState() as RootState,[{type:'Location'}])){
-    if(entry.endpointName!=='location')continue;
-    const selection=entry.originalArgs as TrackingSelection;
-    if(selection.kind===kind&&selection.tripId===tripId)dispatch(customerApi.util.updateQueryData('location',selection,current=>{Object.assign(current,hideTracking(current));}));
+    if(entry.endpointName==='location'){
+      const selection=entry.originalArgs as TrackingSelection;
+      if(selection.kind===kind&&selection.tripId===tripId){markTrackingRedacted(selection);dispatch(customerApi.util.updateQueryData('location',selection,current=>{Object.assign(current,hideTracking(current));}));}
+    }else if(entry.endpointName==='status'){
+      const selection=entry.originalArgs as TrackingSelection;
+      if(selection.kind===kind&&selection.tripId===tripId)dispatch(trackingApi.util.updateQueryData('status',selection,current=>{Object.assign(current,hideTracking(current));}));
+    }else if(entry.endpointName==='active')dispatch(trackingApi.util.updateQueryData('active',undefined,current=>{const index=current.findIndex(point=>point.kind===kind&&point.tripId===tripId);if(index>=0)current.splice(index,1);}));
   }
 }
 export const leavesApi=api.injectEndpoints({endpoints:builder=>({
@@ -245,9 +268,9 @@ export const runsApi=api.injectEndpoints({endpoints:builder=>({
 export const trackingApi=api.injectEndpoints({endpoints:builder=>({
   active:builder.query<(LocationState&{label:string;driverName:string|null;driverPhone:string|null})[],void>({query:()=>'/tracking/active',providesTags:['Location']}),
   status:builder.query<LocationState,{kind:'run'|'booking';tripId:string}>({query:({kind,tripId})=>`/tracking/status/${kind}/${tripId}`,transformResponse:(value:unknown)=>LocationStateSchema.parse(value),merge:(current,incoming)=>{const chosen=mergeTracking(current,incoming);if(chosen!==current)Object.assign(current,chosen);},keepUnusedDataFor:0,providesTags:['Location']}),
-  sharing:builder.mutation<LocationState,{kind:'run'|'booking';tripId:string;enabled:true;idempotencyKey:string}|{kind:'run'|'booking';tripId:string;enabled:false;sessionId:string}>({query:body=>({url:'/tracking/sharing',method:'POST',body}),invalidatesTags:['Location']}),
-  heartbeat:builder.mutation<LocationState,{kind:'run'|'booking';tripId:string;sessionId:string}>({query:body=>({url:'/tracking/heartbeat',method:'POST',body})}),
-  point:builder.mutation<LocationState,{kind:'run'|'booking';tripId:string;sessionId:string;requestId:string;heading?:number|null;speed?:number|null;latitude:number;longitude:number;accuracy:number;observedAt:string}>({query:body=>({url:'/tracking/point',method:'POST',body})})
+  sharing:builder.mutation<LocationState,{kind:'run'|'booking';tripId:string;enabled:true;idempotencyKey:string}|{kind:'run'|'booking';tripId:string;enabled:false;sessionId:string}>({query:body=>({url:'/tracking/sharing',method:'POST',body,timeout:10_000}),invalidatesTags:['Location']}),
+  heartbeat:builder.mutation<LocationState,{kind:'run'|'booking';tripId:string;sessionId:string}>({query:body=>({url:'/tracking/heartbeat',method:'POST',body,timeout:10_000})}),
+  point:builder.mutation<LocationState,{kind:'run'|'booking';tripId:string;sessionId:string;requestId:string;heading?:number|null;speed?:number|null;latitude:number;longitude:number;accuracy:number;observedAt:string}>({query:body=>({url:'/tracking/point',method:'POST',body,timeout:10_000})})
 })});
 export type DriverTrip={id:string;service:string;status:string;stage:string|null;startAt:string|null;actualStartedAt:string|null;actualEndedAt:string|null;pickup:string;destination:string;stops:string[];customerName:string;customerPhone:string|null;ownerPhone:string|null;vehicleName:string;registration:string|null;startOdometerKm:number|null;endOdometerKm:number|null;additionalChargeProposals:{id:string;amountPaise:number;reason:string;status:string;at:string}[];history:{action:string;at:string;reason:string|null}[]};
 export const driverApi=api.injectEndpoints({endpoints:b=>({

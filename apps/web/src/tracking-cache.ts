@@ -2,6 +2,9 @@ import type {LocationState} from '@saferide/shared';
 
 export type TrackingSelection={kind:'run'|'booking';tripId:string;childId?:string};
 export const trackingKey=({kind,tripId,childId}:TrackingSelection)=>`${kind}:${tripId}:${childId??''}`;
+const redactionEpochs=new Map<string,number>();
+export const trackingRedactionEpoch=(selection:TrackingSelection)=>redactionEpochs.get(trackingKey(selection))??0;
+export function markTrackingRedacted(selection:TrackingSelection){const key=trackingKey(selection);redactionEpochs.set(key,trackingRedactionEpoch(selection)+1);}
 export const trackingPollMs=(joined:boolean,visible:boolean)=>!visible?0:joined?60_000:20_000;
 export const trackingTransport=(mode:string)=>mode==='vercel'?{path:'/api/live',addTrailingSlash:false,transports:['polling'] as Array<'polling'>}:{path:'/socket.io',addTrailingSlash:true,transports:['websocket'] as Array<'websocket'>};
 

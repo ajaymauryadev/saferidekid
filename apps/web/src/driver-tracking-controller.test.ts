@@ -40,6 +40,19 @@ describe('foreground driver tracking',()=>{
     first.reject({status:'FETCH_ERROR'});await flush();await vi.advanceTimersByTimeAsync(4000);
     expect(x.transport.point).toHaveBeenCalledTimes(2);expect(vi.mocked(x.transport.point).mock.calls[1][0].observedAt).toBe(b.observedAt);x.controller.dispose();
   });
+  it('keeps a newer reading after an older upload succeeds',async()=>{
+    const x=setup(true);await flush();const first=deferred<LocationState>();vi.mocked(x.transport.point).mockReturnValueOnce(first.promise);
+    x.controller.queue(reading(Date.now()));await vi.advanceTimersByTimeAsync(0);expect(x.transport.point).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1000);const latest=reading(Date.now());x.controller.queue(latest);
+    first.resolve(state(true));await flush();await vi.advanceTimersByTimeAsync(7_500);
+    expect(x.transport.point).toHaveBeenCalledTimes(2);expect(vi.mocked(x.transport.point).mock.calls[1][0].observedAt).toBe(latest.observedAt);x.controller.dispose();
+  });
+  it('uses the 7.5 second moving upload gate',async()=>{
+    const x=setup(true);await flush();x.controller.queue(reading(Date.now()));await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1000);x.controller.queue(reading(Date.now()));
+    await vi.advanceTimersByTimeAsync(6_499);expect(x.transport.point).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);expect(x.transport.point).toHaveBeenCalledTimes(2);x.controller.dispose();
+  });
   it('uses only fresh queued readings after network loss and reconnect',async()=>{
     const x=setup(true);await flush();online=false;x.controller.queue(reading(Date.now()));await vi.advanceTimersByTimeAsync(61_000);
     online=true;await x.controller.recover();await flush();expect(x.transport.point).not.toHaveBeenCalled();
@@ -50,6 +63,25 @@ describe('foreground driver tracking',()=>{
     visible=false;(x.controller as unknown as {visibility:()=>void}).visibility();expect(clearWatch).toHaveBeenCalled();expect(x.view().message).toContain('hidden');
     visible=true;await x.controller.recover();const stop=deferred<LocationState>();vi.mocked(x.transport.stop).mockReturnValueOnce(stop.promise);
     const stopping=x.controller.stop();expect(x.view().sharing).toBe(true);stop.resolve(state(false));await stopping;expect(x.view().sharing).toBe(false);x.controller.dispose();
+  });
+  it('keeps collection paused after a failed stop until the server acknowledges retry',async()=>{
+    const x=setup(true);await flush();vi.mocked(x.transport.stop).mockRejectedValueOnce({status:'FETCH_ERROR'});
+    await x.controller.stop();expect(x.view().sharing).toBe(true);expect(x.view().message).toContain('paused');
+    const previousWatches=watch.mock.calls.length;x.controller.queue(reading(Date.now()));await vi.advanceTimersByTimeAsync(2_000);
+    expect(watch).toHaveBeenCalledTimes(previousWatches);expect(x.transport.point).not.toHaveBeenCalled();
+    expect(x.transport.stop).toHaveBeenCalledTimes(2);expect(x.view().sharing).toBe(false);x.controller.dispose();
+  });
+  it('cancels an in-flight upload when stopping and ignores its late result',async()=>{
+    const x=setup(true);await flush();const request=deferred<LocationState>();const cancel=vi.fn();
+    vi.mocked(x.transport.point).mockReturnValueOnce(Object.assign(request.promise,{cancel}));
+    x.controller.queue(reading(Date.now()));await vi.advanceTimersByTimeAsync(0);expect(x.transport.point).toHaveBeenCalledOnce();
+    await x.controller.stop();expect(cancel).toHaveBeenCalledOnce();
+    request.resolve(state(true));await flush();expect(x.view().sharing).toBe(false);expect(x.view().lastSent).toBeNull();x.controller.dispose();
+  });
+  it('heartbeats independently when browser GPS is unavailable',async()=>{
+    vi.stubGlobal('navigator',{get onLine(){return online;},geolocation:undefined});
+    const x=setup(true);await flush();await vi.advanceTimersByTimeAsync(15_000);
+    expect(x.transport.heartbeat).toHaveBeenCalledOnce();expect(x.transport.point).not.toHaveBeenCalled();x.controller.dispose();
   });
   it('drops the session on server expiry and cancels work on disposal',async()=>{
     const x=setup(true);await flush();vi.mocked(x.transport.point).mockRejectedValueOnce({status:409,data:{error:{code:'SESSION_REVOKED'}}});vi.mocked(x.transport.status).mockResolvedValueOnce(state(false));

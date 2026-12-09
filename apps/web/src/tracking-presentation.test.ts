@@ -20,6 +20,7 @@ describe('tracking presentation',()=>{
     expect(trackingDisplay({...base,accuracy:600,gpsQuality:'UNRELIABLE',state:'STALE'},now)).toBe('APPROXIMATE');
     expect(trackingDisplay(base,now+20_000)).toBe('DELAYED');
     expect(trackingDisplay(base,now+70_000)).toBe('STALE');
+    expect(trackingDisplay({...base,freshnessMs:5_000},now+1_000)).toBe('DELAYED');
     expect(trackingDisplay({...base,connectivity:'LOST',state:'STALE'},now)).toBe('SIGNAL_LOST');
     expect(trackingDisplay({...base,latitude:null,longitude:null,locationAvailability:'NO_FIX'},now)).toBe('GPS_UNAVAILABLE');
   });
@@ -27,6 +28,8 @@ describe('tracking presentation',()=>{
     const stopped={...base,sharing:false,trackingPermission:'STOPPED' as const};
     expect(acceptedPosition(stopped)).toBeNull();expect(trackingDisplay(stopped,now)).toBe('SHARING_STOPPED');
     expect(acceptedPosition({...base,accuracy:null})).toBeNull();
+    expect(acceptedPosition({...base,receivedAt:null})).toBeNull();
+    expect(acceptedPosition({...base,receivedAt:'invalid'})).toBeNull();
     expect(speedKmh(null)).toBeNull();expect(speedKmh(10)).toBe(36);
     expect(headingDegrees(null)).toBeNull();expect(headingDegrees(270.2)).toBe(270);
   });

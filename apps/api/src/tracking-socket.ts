@@ -28,6 +28,7 @@ export function attachTrackingSocket(server:HttpServer,webOrigin:string){
       const value=raw as Partial<Selection>|null;
       const joinVersion=(socket.data.joinVersion??0)+1;
       socket.data.joinVersion=joinVersion;
+      socket.data.trackingEventVersion=(socket.data.trackingEventVersion??0)+1;
       socket.data.selection=undefined;
       try{
         for(const joined of socket.rooms)if(joined.startsWith('trip:'))await socket.leave(joined);
@@ -42,7 +43,18 @@ export function attachTrackingSocket(server:HttpServer,webOrigin:string){
         socket.data.lastTrackingRevision=point.revision;
         await socket.join(room(selection));
         if(joinVersion!==socket.data.joinVersion){await socket.leave(room(selection));return;}
-        if(socket.connected)reply({ok:true,point});
+        if(socket.connected){
+          reply({ok:true,point});
+          // Close the gap between the authorized snapshot and room membership.
+          const eventVersion=++socket.data.trackingEventVersion;
+          void (async()=>{
+            const latestUser=await signedIn(socket.handshake.headers.cookie);
+            const latest=latestUser&&await locationForUser(selection.kind,selection.tripId,latestUser,selection.childId);
+            if(eventVersion!==socket.data.trackingEventVersion||socket.data.selection!==selection||!socket.rooms.has(room(selection)))return;
+            if(!latest){socket.data.joinVersion++;socket.data.selection=undefined;await socket.leave(room(selection));socket.emit('tracking:revoked');return;}
+            if(latest.revision>socket.data.lastTrackingRevision){socket.data.lastTrackingRevision=latest.revision;socket.emit('tracking:update',latest);}
+          })().catch(()=>socket.disconnect(true));
+        }
       }catch{if(joinVersion===socket.data.joinVersion)reply({ok:false});}
     });
   });
@@ -52,10 +64,12 @@ export function attachTrackingSocket(server:HttpServer,webOrigin:string){
       const socket=io.sockets.sockets.get(id);
       const selection=socket?.data.selection as Selection|undefined;
       if(!socket||!selection||room(selection)!==target)continue;
+      const eventVersion=(socket.data.trackingEventVersion??0)+1;
+      socket.data.trackingEventVersion=eventVersion;
       void (async()=>{
         const user=await signedIn(socket.handshake.headers.cookie);
         const point=user&&await locationForUser(kind,tripId,user,selection.childId);
-        if(socket.data.selection!==selection||!socket.rooms.has(target))return;
+        if(eventVersion!==socket.data.trackingEventVersion||socket.data.selection!==selection||!socket.rooms.has(target))return;
         if(!point){socket.data.joinVersion=(socket.data.joinVersion??0)+1;socket.data.selection=undefined;await socket.leave(target);socket.emit('tracking:revoked');return;}
         if(point.revision<=(socket.data.lastTrackingRevision??-1))return;
         socket.data.lastTrackingRevision=point.revision;
