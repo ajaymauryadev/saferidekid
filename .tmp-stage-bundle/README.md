@@ -1,1 +1,0 @@
-This folder contains the built output assets for the worker "saferidekids-cloudflare-stage" generated at 2026-12-09T09:27:43.345Z.
